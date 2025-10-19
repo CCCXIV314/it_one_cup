@@ -1,0 +1,175 @@
+# app/workers/transaction_worker.py
+import asyncio
+import os
+import json
+import time
+import logging
+from redis.asyncio import Redis
+from sqlalchemy.ext.asyncio import AsyncSession
+from app.core.config import settings
+from app.core.database import AsyncSessionLocal
+from app.services.rules_engine import RulesEngine  # assumes async apply method
+from app.crud.transaction import upsert_transaction_result, create_transaction, update_status
+from app.crud.notification import create_notification
+from prometheus_client import Counter, Histogram
+
+logger = logging.getLogger("transaction_worker")
+
+REDIS_URL = settings.REDIS_URL
+STREAM_KEY = settings.STREAM_KEY
+GROUP = settings.STREAM_GROUP
+CONSUMER_NAME = f"{settings.STREAM_CONSUMER_PREFIX}-{os.getpid()}"
+BATCH_COUNT = settings.STREAM_BATCH
+IDLE_TIMEOUT_MS = settings.STREAM_IDLE_TIMEOUT_MS
+
+proc_counter = Counter("transactions_processed_total", "Total processed transactions")
+alert_counter = Counter("transactions_alerted_total", "Total alerted transactions")
+processing_hist = Histogram("transaction_processing_seconds", "Time to process transaction")
+
+class StreamWorker:
+    def __init__(self, rules_engine: RulesEngine):
+        self.redis = Redis.from_url(REDIS_URL, decode_responses=True)
+        self.rules = rules_engine
+        self.semaphore = asyncio.Semaphore(settings.WORKER_CONCURRENCY)
+        self._reclaim_task = None
+
+    async def ensure_group(self):
+        try:
+            await self.redis.xgroup_create(STREAM_KEY, GROUP, id="$", mkstream=True)
+        except Exception:
+            # if group exists, ignore
+            pass
+
+    async def start(self):
+        await self.ensure_group()
+        self._reclaim_task = asyncio.create_task(self._reclaim_loop())
+        await self._consume_loop()
+
+    async def _consume_loop(self):
+        while True:
+            try:
+                resp = await self.redis.xreadgroup(GROUP, CONSUMER_NAME, {STREAM_KEY: ">"}, count=BATCH_COUNT, block=5000)
+                if not resp:
+                    await asyncio.sleep(0.1)
+                    continue
+                for stream_key, messages in resp:
+                    for msg_id, fields in messages:
+                        # decode fields (redis returns dict[str,str] because decode_responses=True)
+                        payload_raw = fields.get("payload") or fields.get("data") or "{}"
+                        try:
+                            tx = json.loads(payload_raw)
+                        except Exception:
+                            logger.exception("Invalid JSON payload, ack to drop: %s", payload_raw)
+                            # ack to drop bad message
+                            await self.redis.xack(STREAM_KEY, GROUP, msg_id)
+                            continue
+
+                        await self.semaphore.acquire()
+                        asyncio.create_task(self._handle_message(msg_id, tx))
+            except Exception as e:
+                logger.exception("Consume loop error: %s", e)
+                await asyncio.sleep(1)
+
+    async def _handle_message(self, msg_id: str, tx: dict):
+        try:
+            start = time.time()
+            async with AsyncSessionLocal() as session:  # new session per message
+                try:
+                    # ensure transaction exists (idempotency)
+                    correlation_id = tx.get("correlation_id") or tx.get("id")
+                    # create_transaction will ON CONFLICT DO NOTHING
+                    # Here assuming tx conforms to TransactionCreate schema
+                    # await create_transaction(session, TransactionCreate(**tx), correlation_id)  # if you have schema
+                except Exception:
+                    # ignore creation error; continue processing existing
+                    pass
+
+                # Apply rules
+                result = await self.rules.apply(tx, session=session)
+                # Persist
+                await upsert_transaction_result(session, tx, result)
+
+                if result.get("alert"):
+                    # enqueue notification (outbox)
+                    notif_payload = {
+                        "tx_id": tx.get("id"),
+                        "channel": "webhook",  # could drive by rule severity
+                        "target": settings.WEBHOOK_DEFAULT_URL,
+                        "payload": {"tx": tx, "result": result}
+                    }
+                    # create_notification expects NotificationCreate pydantic; adapt accordingly
+                    try:
+                        from app.schemas.notification import NotificationCreate
+                        notif_schema = NotificationCreate(**notif_payload)
+                        await create_notification(session, notif_schema)
+                    except Exception as e:
+                        logger.exception("Failed to create notification row: %s", e)
+
+                proc_counter.inc()
+                if result.get("alert"):
+                    alert_counter.inc()
+                processing_hist.observe(time.time() - start)
+
+            # ACK after success
+            await self.redis.xack(STREAM_KEY, GROUP, msg_id)
+
+            # IMPORTANT: remove from in-stream dedup set so reclaim/ingest can re-queue if needed later
+            try:
+                if correlation_id:
+                    await self.redis.srem("transactions:in_stream", correlation_id)
+            except Exception as e:
+                # не ломаем обработку если srem упал — просто логируем
+                logger.warning("Failed to SREM tx_id from in_stream", extra={"tx_id": correlation_id, "error": str(e)})
+
+        except Exception as e:
+            logger.exception("Processing failed for %s: %s", msg_id, e)
+            # DO NOT ack => stays pending; reclaim loop will handle
+        finally:
+            self.semaphore.release()
+
+    async def _reclaim_loop(self):
+        while True:
+            try:
+                pending = await self.redis.xpending_range(
+                    STREAM_KEY,
+                    GROUP,
+                    min="-",
+                    max="+",
+                    count=100
+                )
+                if not pending:
+                    await asyncio.sleep(10)
+                    continue
+
+                for entry in pending:
+                    msg_id = entry["message_id"]
+                    idle_ms = entry["idle"]
+                    if idle_ms > IDLE_TIMEOUT_MS:
+                        try:
+                            claimed = await self.redis.xclaim(
+                                STREAM_KEY,
+                                GROUP,
+                                CONSUMER_NAME,
+                                min_idle_time=IDLE_TIMEOUT_MS,
+                                message_ids=[msg_id]
+                            )
+                            for mid, data in claimed:
+                                payload_raw = data.get("payload") or data.get("data") or "{}"
+                                try:
+                                    tx = json.loads(payload_raw)
+                                except Exception:
+                                    await self.redis.xack(STREAM_KEY, GROUP, mid)
+                                    continue
+                                await self.semaphore.acquire()
+                                asyncio.create_task(self._handle_message(mid, tx))
+                        except Exception as e:
+                            logger.exception("xclaim failed: %s", e)
+            except Exception as e:
+                logger.exception("Reclaim loop error: %s", e)
+
+            await asyncio.sleep(10)
+
+# helper to start worker (used in main.py)
+async def start_transaction_worker(rules_engine):
+    worker = StreamWorker(rules_engine=rules_engine)
+    await worker.start()

@@ -1,0 +1,85 @@
+[project]
+name = "it-one-cup"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "fastapi[all]>=0.119.0",
+    "uvicorn[standard]>=0.22.0",
+    "sqlalchemy>=2.0",
+    "psycopg2-binary>=2.9.11",
+    "redis[asyncio]==5.0.1",
+    "alembic>=1.17.0",
+    "pydantic>=2.12.3",
+    "python-dotenv>=1.1.1",
+    "joblib>=1.3",
+    "python-json-logger",
+    "graypy",
+    "asyncpg>=0.30.0",
+    "prometheus-client>=0.23.1",
+    "aiohttp>=3.13.1",
+]
+
+[project.scripts]
+start = "app.main:start_app"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["app"]
+
+[dependency-groups]
+dev = [
+    "pytest==7.4.3",
+    "ruff==0.1.5",
+    "flake8==7.0.0",
+    "pre-commit==3.6.0",
+    "black>=25.9.0",
+]
+
+[tool.ruff]
+select = [
+    "E",   # pycodestyle errors
+    "W",   # pycodestyle warnings
+    "F",   # pyflakes
+    "I",   # isort (сортировка импортов)
+    "B",   # flake8-bugbear
+    "C4",  # flake8-comprehensions
+    "UP",  # pyupgrade
+]
+
+ignore = ["E501"]
+line-length = 88
+target-version = "py38"
+
+# Дополнительные настройки Ruff
+[tool.ruff.lint]
+# Автоматически исправлять доступные проблемы
+fixable = ["ALL"]
+unfixable = []
+
+# Специфичные настройки для isort
+[tool.ruff.lint.isort]
+known-first-party = ["nlp_llm"]
+
+[tool.ruff.format]
+# Настройки форматирования Ruff
+quote-style = "double"
+line-ending = "auto"
+
+[tool.flake8]
+max-line-length = 88
+extend-ignore = "E203, W503, E501"  # E501 уже обрабатывается ruff
+exclude = [".git", "__pycache__", "build", "dist", "*.egg-info"]
+per-file-ignores = [
+    "__init__.py:F401",  # Разрешить неиспользуемые импорты в __init__.py
+]
+
+# Настройки для pre-commit (опционально)
+[tool.pre-commit]
+default_language_version = [
+    ["python", "3.13"]
+]
