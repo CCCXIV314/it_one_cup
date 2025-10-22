@@ -7,17 +7,18 @@ from fastapi.middleware.cors import CORSMiddleware
 from prometheus_client import generate_latest, CONTENT_TYPE_LATEST
 
 from app.api.v1.endpoints import transactions as tx_router_pkg, rules as rules_router_pkg, admin as admin_router_pkg
+from app.api import logs, metrics, stream, export
 from app.core.database import AsyncSessionLocal, engine, Base
 from app.utils.metrics_middleware import metrics_middleware  # your middleware
 from app.core.config import settings
 from app.services.rules_engine import RulesEngine
 from app.services.rules_reload import RulesReloader
-
+from app.utils.logger import logger
 # workers
 from app.workers.transaction_worker import start_transaction_worker
 from app.workers.notification_worker import start_notification_worker
 
-logger = logging.getLogger(__name__)
+# logger = logging.getLogger(__name__)
 
 app = FastAPI(title="Fraud Detection Service")
 
@@ -29,12 +30,19 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+logger.info("Graylog test message from worker")
+
 # Register metrics middleware
 app.middleware("http")(metrics_middleware)
 
 app.include_router(tx_router_pkg.router, prefix="/api/v1/transactions", tags=["transactions"])
 app.include_router(rules_router_pkg.router, prefix="/api/v1/rules", tags=["rules"])
 app.include_router(admin_router_pkg.router, prefix="/api/v1/admin", tags=["admin"])
+
+app.include_router(logs.router)
+app.include_router(metrics.router)
+app.include_router(stream.router)
+app.include_router(export.router)
 
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 

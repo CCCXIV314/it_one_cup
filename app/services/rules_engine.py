@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.crud.rule import get_rules  # async
 from app.utils.logger import logger
 
-logger = logging.getLogger("rules_engine")
+# logger = logging.getLogger("rules_engine")
 REDIS = redis.from_url(settings.REDIS_URL, decode_responses=True)
 
 # Safe expression evaluator using ast

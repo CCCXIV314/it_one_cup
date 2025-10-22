@@ -10,8 +10,9 @@ from app.core.config import settings
 from app.core.database import AsyncSessionLocal
 from app.crud.notification import fetch_pending_notifications, mark_notification_sent, mark_notification_failed
 from prometheus_client import Counter, Histogram
+from app.utils.logger import logger
 
-logger = logging.getLogger("notification_worker")
+# logger = logging.getLogger("notification_worker")
 
 REDIS_URL = settings.REDIS_URL
 STREAM_KEY = "notifications:stream"

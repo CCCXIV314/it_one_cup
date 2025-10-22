@@ -12,7 +12,8 @@ from app.utils.logger import logger
 
 REDIS_STREAM_KEY = getattr(settings, "STREAM_KEY", "transactions:stream")
 REDIS_INSTREAM_SET = "transactions:in_stream"  # set to track tx_ids that are in-stream (dedup helper)
-REDIS_MAXLEN = 10000
+REDIS_MAXLEN = getattr(settings, "REDIS_MAXLEN", 10000)
+REDIS = redis.from_url(getattr(settings, "REDIS_URL", "redis://localhost:6379"), decode_responses=True)
 
 async def ingest_transaction(tx: TransactionCreate, db: AsyncSession):
     """
@@ -23,17 +24,15 @@ async def ingest_transaction(tx: TransactionCreate, db: AsyncSession):
     - push в Redis Stream (если ещё не в стриме), с помощью Redis Set для дешевого дедупа
     Возвращает dict с id, correlation_id и статусом.
     """
-    correlation_id = str(uuid.uuid4())
+    correlation_id = tx.correlation_id or str(uuid.uuid4())
     logger.info("Ingesting transaction", extra={"correlation_id": correlation_id, "tx_id": tx.id})
 
-    # Validation
-    if tx.amount <= 0:
-        raise HTTPException(status_code=400, detail="Amount must be positive")
-    if tx.timestamp and tx.timestamp > datetime.utcnow():
-        raise HTTPException(status_code=400, detail="Timestamp in future")
-    if tx.type not in ("transfer", "payment", "withdrawal", "deposit"):
-        # поправьте список типов на тот, что у вас в схемах
-        raise HTTPException(status_code=400, detail=f"Invalid type: {tx.type}")
+    # first, persist transaction to DB (idempotent upsert inside create_transaction)
+    try:
+        await create_transaction(db, tx, correlation_id)
+    except Exception as e:
+        logger.exception("DB insert failed", extra={"tx_id": tx.id, "correlation_id": correlation_id, "error": str(e)})
+        raise HTTPException(status_code=500, detail="DB error creating transaction")
 
     # Check duplicate in DB (idempotency)
     existing = await get_transaction(db, tx.id)
@@ -41,26 +40,28 @@ async def ingest_transaction(tx: TransactionCreate, db: AsyncSession):
         # already exist — return 409 with correlation id of existing if stored
         raise HTTPException(status_code=409, detail="Duplicate transaction")
 
-    # Persist transaction record (idempotent upsert inside create_transaction)
-    await create_transaction(db, tx, correlation_id)
-
-    # Push to Redis Stream with basic dedup via Redis SET 'transactions:in_stream'
-    r = redis.from_url(settings.REDIS_URL, decode_responses=True)
+    # compose payload
+    payload = json.dumps(tx.dict(), default=str)
+    # Lua script: check set, if not present then XADD and SADD atomically
+    lua = """
+    local in_set = redis.call('SISMEMBER', KEYS[2], ARGV[1])
+    if in_set == 1 then
+        return 0
+    else
+        redis.call('XADD', KEYS[1], '*', 'tx_id', ARGV[1], 'correlation_id', ARGV[2], 'payload', ARGV[3])
+        redis.call('SADD', KEYS[2], ARGV[1])
+        return 1
+    end
+    """
     try:
-        # Try to add to the "in_stream" set: if it was added (1) -> we should push.
-        added = await r.sadd(REDIS_INSTREAM_SET, tx.id)
-        if added:
-            # Compose JSON payload
-            payload = json.dumps(tx.dict(), default=str)
-            # Use XADD with MAXLEN approximation
-            await r.xadd(REDIS_STREAM_KEY, {"tx_id": tx.id, "correlation_id": correlation_id, "payload": payload}, maxlen=REDIS_MAXLEN, approximate=True)
+        res = await REDIS.eval(lua, 2, REDIS_STREAM_KEY, REDIS_INSTREAM_SET, tx.id, correlation_id, payload)
+        if res == 1:
             logger.info("Transaction queued to redis stream", extra={"correlation_id": correlation_id, "tx_id": tx.id})
         else:
-            # tx already in stream (or someone added it), do nothing; still considered queued
-            logger.info("Transaction already present in stream (dedup set)", extra={"correlation_id": correlation_id, "tx_id": tx.id})
+            logger.info("Transaction already present in dedup set; skipping enqueue", extra={"correlation_id": correlation_id, "tx_id": tx.id})
     except Exception as e:
-        # Failure to push to redis should not drop the DB record; log and surface 503
         logger.exception("Failed to push transaction to redis stream", extra={"error": str(e), "tx_id": tx.id})
+        # We do not delete the DB record; raise 503 so caller can retry
         raise HTTPException(status_code=503, detail="Temporary error queuing transaction")
 
     return {"id": tx.id, "correlation_id": correlation_id, "status": "queued"}

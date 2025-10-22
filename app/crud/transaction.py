@@ -11,18 +11,18 @@ from app.schemas.transaction import TransactionCreate  # pydantic schema
 async def create_transaction(session: AsyncSession, tx: TransactionCreate, correlation_id: str) -> Transaction:
     # idempotent insert: ON CONFLICT DO NOTHING
     values = {
-        "id": tx.id,
-        "correlation_id": correlation_id,
+        "tx_id": tx.id,
+        "correlation_id": tx.correlation_id,
         "payload": tx.dict(),
         "status": "queued",
         "created_at": datetime.utcnow()
     }
-    stmt = pg_insert(Transaction).values(**values).on_conflict_do_nothing(index_elements=["id"])
+    stmt = pg_insert(Transaction).values(**values).on_conflict_do_nothing(index_elements=["tx_id"])
     await session.execute(stmt)
     await session.commit()
 
     # return the transaction (existing or new)
-    q = select(Transaction).where(Transaction.id == tx.id)
+    q = select(Transaction).where(Transaction.tx_id == tx.id)
     res = await session.execute(q)
     return res.scalars().first()
 
@@ -32,12 +32,12 @@ async def update_status(session: AsyncSession, tx_id: str, status: str, result: 
         values["result"] = result
     if status == "done":
         values["processed_at"] = datetime.utcnow()
-    stmt = update(Transaction).where(Transaction.id == tx_id).values(**values)
+    stmt = update(Transaction).where(Transaction.tx_id == tx_id).values(**values)
     await session.execute(stmt)
     await session.commit()
 
 async def get_transaction(session: AsyncSession, tx_id: str) -> Optional[Transaction]:
-    q = select(Transaction).where(Transaction.id == tx_id)
+    q = select(Transaction).where(Transaction.tx_id == tx_id)
     res = await session.execute(q)
     return res.scalars().first()
 
@@ -53,10 +53,9 @@ async def upsert_transaction_result(session: AsyncSession, tx_payload: Dict[str,
     """
     Used by worker: write transaction processing result (status, result, reasons, etc.)
     """
-    tx_id = tx_payload.get("id")
+    tx_id = tx_payload.get("tx_id")
     values = {
-        "id": tx_id,
-        "correlation_id": tx_payload.get("correlation_id"),
+        "tx_id": tx_id,
         "payload": tx_payload,
         "status": "alerted" if result.get("alert") else "done",
         "result": result,
@@ -64,11 +63,11 @@ async def upsert_transaction_result(session: AsyncSession, tx_payload: Dict[str,
         "updated_at": datetime.utcnow()
     }
     stmt = pg_insert(Transaction).values(**values).on_conflict_do_update(
-        index_elements=["id"],
+        index_elements=["tx_id"],
         set_=values
     )
     await session.execute(stmt)
     await session.commit()
-    q = select(Transaction).where(Transaction.id == tx_id)
+    q = select(Transaction).where(Transaction.tx_id == tx_id)
     res = await session.execute(q)
     return res.scalars().first()

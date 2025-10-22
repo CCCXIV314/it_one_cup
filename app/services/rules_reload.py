@@ -4,10 +4,10 @@ import json
 import logging
 import time
 from typing import Callable, Awaitable, Any, Optional
-
+from app.utils.logger import logger
 import redis.asyncio as redis
 
-logger = logging.getLogger("rules_reload")
+# logger = logging.getLogger("rules_reload")
 
 
 class RulesReloader:

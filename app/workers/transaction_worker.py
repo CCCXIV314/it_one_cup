@@ -12,8 +12,9 @@ from app.services.rules_engine import RulesEngine  # assumes async apply method
 from app.crud.transaction import upsert_transaction_result, create_transaction, update_status
 from app.crud.notification import create_notification
 from prometheus_client import Counter, Histogram
+from app.utils.logger import logger
 
-logger = logging.getLogger("transaction_worker")
+# logger = logging.getLogger("fraud_service")
 
 REDIS_URL = settings.REDIS_URL
 STREAM_KEY = settings.STREAM_KEY
@@ -76,7 +77,7 @@ class StreamWorker:
             async with AsyncSessionLocal() as session:  # new session per message
                 try:
                     # ensure transaction exists (idempotency)
-                    correlation_id = tx.get("correlation_id") or tx.get("id")
+                    correlation_id = tx.get("id")
                     # create_transaction will ON CONFLICT DO NOTHING
                     # Here assuming tx conforms to TransactionCreate schema
                     # await create_transaction(session, TransactionCreate(**tx), correlation_id)  # if you have schema

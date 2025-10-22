@@ -14,30 +14,34 @@ async def create_notification(session: AsyncSession, notif: NotificationCreate) 
     await session.refresh(db_notif)
     return db_notif
 
-async def update_notification_status(session: AsyncSession, notif_id: int, status: str, sent_at: Optional[datetime]=None, latency_ms: Optional[int]=None):
-    stmt = update(Notification).where(Notification.id == notif_id).values(
-        status=status,
-        sent_at=sent_at,
-        delivery_latency_ms=latency_ms,
-        updated_at=datetime.utcnow()
-    )
+async def update_notification_status(session: AsyncSession, notif_id: int, status: str, sent_at: datetime = None, delivery_latency_ms: int = None, last_error: str = None):
+    values = {
+        "status": status,
+        "updated_at": datetime.utcnow()
+    }
+    if sent_at is not None:
+        values["sent_at"] = sent_at
+    if delivery_latency_ms is not None:
+        values["delivery_latency_ms"] = delivery_latency_ms
+    if last_error is not None:
+        values["last_error"] = last_error
+    stmt = update(Notification).where(Notification.id == notif_id).values(**values)
     await session.execute(stmt)
     await session.commit()
 
+# 2) Альтернативная простая выборка без claim (менее безопасно при concurrency)
 async def fetch_pending_notifications(session: AsyncSession, limit: int = 50):
-    """
-    Select notifications that are pending and ready to be retried (next_try_at <= now)
-    """
     now = datetime.utcnow()
     q = select(Notification).where(
         Notification.status == "pending",
         Notification.next_try_at <= now
-    ).order_by(Notification.created_at).limit(limit)
+    ).order_by(Notification.next_try_at).limit(limit)
     res = await session.execute(q)
     return res.scalars().all()
 
-async def mark_notification_sent(session: AsyncSession, notif_id: int):
-    await update_notification_status(session, notif_id, status="sent", sent_at=datetime.utcnow())
+# 3) Mark as sent (wrapper)
+async def mark_notification_sent(session: AsyncSession, notif_id: int, delivery_latency_ms: int = None):
+    await update_notification_status(session, notif_id, status="sent", sent_at=datetime.utcnow(), delivery_latency_ms=delivery_latency_ms)
 
 async def mark_notification_failed(session: AsyncSession, notif_id: int, last_error: str, attempts: int):
     # compute next_try_at using exponential backoff
@@ -52,3 +56,8 @@ async def mark_notification_failed(session: AsyncSession, notif_id: int, last_er
     )
     await session.execute(stmt)
     await session.commit()
+
+async def get_pending_notifications(session: AsyncSession, limit: int = 50):
+    q = select(Notification).where(Notification.status == "pending")
+    res = await session.execute(q)
+    return res.scalars().all()
