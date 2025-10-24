@@ -315,3 +315,9 @@ tbody tr:hover{background:var(--accent)}
   .rules-list{max-height: 60vh;}
 }
 
+@media (max-height: 1000px) {
+  .modal {
+    max-height: 700px;
+  }
+}
+

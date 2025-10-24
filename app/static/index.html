@@ -86,51 +86,51 @@
     </div>
 
     <!-- Modal: Создание нового правила -->
-<div class="modal" id="add-rule-modal" aria-hidden="true">
-  <div class="modal__backdrop" data-close></div>
-  <div class="modal__dialog" role="dialog" aria-modal="true" aria-labelledby="add-modal-title">
-    <h2 id="add-modal-title">Новое правило</h2>
+    <div class="modal" id="add-rule-modal" aria-hidden="true">
+      <div class="modal__backdrop" data-close></div>
+      <div class="modal__dialog" role="dialog" aria-modal="true" aria-labelledby="add-modal-title">
+        <h2 id="add-modal-title">Новое правило</h2>
 
-    <div class="modal__row">
-      <label class="modal__label" for="rule-name-input">Название правила</label>
-      <input type="text" id="rule-name-input" class="modal__input" placeholder="Например: Лимит по сумме" />
-    </div>
+        <div class="modal__row">
+          <label class="modal__label" for="rule-name-input">Название правила</label>
+          <input type="text" id="rule-name-input" class="modal__input" placeholder="Например: Лимит по сумме" />
+        </div>
 
-    <div class="modal__row">
-      <label class="modal__label">Поле (выберите одно)</label>
-      <div class="options-grid">
-        <label class="option"><input type="radio" name="add_field" value="Timestamp" checked> <span>Timestamp</span></label>
-        <label class="option"><input type="radio" name="add_field" value="Sender_account"> <span>Sender_account</span></label>
-        <label class="option"><input type="radio" name="add_field" value="Receiver_account"> <span>Receiver_account</span></label>
-        <label class="option"><input type="radio" name="add_field" value="Amount"> <span>Amount</span></label>
-        <label class="option"><input type="radio" name="add_field" value="Transaction_type"> <span>Transaction_type</span></label>
-        <label class="option"><input type="radio" name="add_field" value="Is_fraud"> <span>Is_fraud</span></label>
+        <div class="modal__row">
+          <label class="modal__label">Поле (выберите одно)</label>
+          <div class="options-grid">
+            <label class="option"><input type="radio" name="add_field" value="Timestamp" checked> <span>Timestamp</span></label>
+            <label class="option"><input type="radio" name="add_field" value="Sender_account"> <span>Sender_account</span></label>
+            <label class="option"><input type="radio" name="add_field" value="Receiver_account"> <span>Receiver_account</span></label>
+            <label class="option"><input type="radio" name="add_field" value="Amount"> <span>Amount</span></label>
+            <label class="option"><input type="radio" name="add_field" value="Transaction_type"> <span>Transaction_type</span></label>
+            <label class="option"><input type="radio" name="add_field" value="Is_fraud"> <span>Is_fraud</span></label>
+          </div>
+        </div>
+
+        <div class="modal__row">
+          <label class="modal__label" for="add-op-select">Операция</label>
+          <select id="add-op-select" class="modal__select" aria-label="Операция">
+            <option value=">">&gt;</option>
+            <option value=">=">&gt;=</option>
+            <option value="<">&lt;</option>
+            <option value="<=">&lt;=</option>
+            <option value="==">==</option>
+            <option value="!=">!=</option>
+          </select>
+        </div>
+
+        <div class="modal__row">
+          <label class="modal__label" for="add-threshold-input">Значение порога</label>
+          <input type="number" id="add-threshold-input" class="modal__input" value="10" />
+        </div>
+
+        <div class="modal__actions">
+          <button type="button" class="btn" id="add-cancel-btn">Отмена</button>
+          <button type="button" class="btn btn-primary" id="add-save-btn">Создать</button>
+        </div>
       </div>
     </div>
-
-    <div class="modal__row">
-      <label class="modal__label" for="add-op-select">Операция</label>
-      <select id="add-op-select" class="modal__select" aria-label="Операция">
-        <option value=">">&gt;</option>
-        <option value=">=">&gt;=</option>
-        <option value="<">&lt;</option>
-        <option value="<=">&lt;=</option>
-        <option value="==">==</option>
-        <option value="!=">!=</option>
-      </select>
-    </div>
-
-    <div class="modal__row">
-      <label class="modal__label" for="add-threshold-input">Значение порога</label>
-      <input type="number" id="add-threshold-input" class="modal__input" value="10" />
-    </div>
-
-    <div class="modal__actions">
-      <button type="button" class="btn" id="add-cancel-btn">Отмена</button>
-      <button type="button" class="btn btn-primary" id="add-save-btn">Создать</button>
-    </div>
-  </div>
-</div>
 
 
     <script src="./scripts/rule-modal.js" defer></script>
