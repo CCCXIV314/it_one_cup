@@ -8,6 +8,7 @@ import redis.asyncio as redis
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.crud.rule import get_rules  # async
 from app.utils.logger import logger
+from app.services.telegram_notifications import create_telegram_alert
 
 # logger = logging.getLogger("rules_engine")
 REDIS = redis.from_url(settings.REDIS_URL, decode_responses=True)

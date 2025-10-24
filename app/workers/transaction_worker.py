@@ -101,11 +101,23 @@ class StreamWorker:
                     try:
                         from app.schemas.notification import NotificationCreate
                         
+                        alert_message = (
+                            f"⚠️ Подозрительная транзакция!\n\n"
+                            f"ID: {tx_id}\n"
+                            f"От: {tx.get('sender_account')}\n"
+                            f"Кому: {tx.get('receiver_account')}\n"
+                            f"Сумма: {tx.get('amount')}\n"
+                            f"Тип: {tx.get('transaction_type')}\n"
+                            f"\nПричины:\n" + 
+                            "\n".join([f"- {a.get('reason')}" for a in result.get('alerts', [])])
+                        )
+                        
                         notif_schema = NotificationCreate(
                             tx_id=tx_id,
-                            channel="webhook",  # или на основе severity правила
-                            target=settings.WEBHOOK_DEFAULT_URL,
+                            channel="telegram",  # Используем Telegram
+                            target="5151626760",  # ID чата из not_bot.py
                             payload={
+                                "message": alert_message,
                                 "tx_id": tx_id,
                                 "correlation_id": correlation_id,
                                 "transaction": tx,
@@ -118,7 +130,7 @@ class StreamWorker:
                             extra={
                                 "tx_id": tx_id, 
                                 "correlation_id": correlation_id,
-                                "channel": "webhook"
+                                "channel": "telegram"
                             }
                         )
                     except Exception as e:

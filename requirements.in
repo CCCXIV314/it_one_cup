@@ -12,3 +12,4 @@ aiohttp
 python-json-logger
 graypy
 asyncpg
+aiogram>=3.0.0
