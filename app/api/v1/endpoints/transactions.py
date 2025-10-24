@@ -39,7 +39,8 @@ async def create_transactions(batch: TransactionBatch, db: AsyncSession = Depend
             
             # ingest_transaction сгенерирует correlation_id
             result = await ingest_transaction(internal_tx, db)
-            responses.append(TransactionResponse(**result, status="queued"))
+            # result уже содержит корректный статус (queued/exists/etc.)
+            responses.append(TransactionResponse(**result))
             
         except HTTPException as he:
             responses.append(TransactionResponse(

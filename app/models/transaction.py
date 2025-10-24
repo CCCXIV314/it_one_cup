@@ -10,6 +10,7 @@ class Transaction(Base):
     payload = Column(JSON)
     status = Column(String, default="queued")  # queued, processing, done, alerted, failed
     created_at = Column(DateTime(timezone=True), server_default=func.now())
+    updated_at = Column(DateTime(timezone=True))
     processing_started_at = Column(DateTime(timezone=True))
     processed_at = Column(DateTime(timezone=True))
     result = Column(JSON)

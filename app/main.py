@@ -65,26 +65,35 @@ rules_engine = RulesEngine()
 @app.on_event("startup")
 async def on_startup():
     try:
+        # Один контекст соединения для create_all и ALTER'ов,
+        # чтобы не обращаться к закрытому соединению
         async with engine.begin() as conn:
             # checkfirst=True предотвращает попытку CREATE если объект уже существует
             await conn.run_sync(Base.metadata.create_all, checkfirst=True)
-        logger.info("Database metadata checked/created (checkfirst=True).")
+            logger.info("Database metadata checked/created (checkfirst=True).")
 
-        # Ensure notifications table has all required columns (idempotent)
-        try:
-            alter_statements = [
-                "ALTER TABLE notifications ADD COLUMN IF NOT EXISTS sent_at TIMESTAMPTZ",
-                "ALTER TABLE notifications ADD COLUMN IF NOT EXISTS delivery_latency_ms INTEGER",
-                "ALTER TABLE notifications ADD COLUMN IF NOT EXISTS chat_id VARCHAR",
-                "ALTER TABLE notifications ADD COLUMN IF NOT EXISTS channel VARCHAR",
-                "ALTER TABLE notifications ADD COLUMN IF NOT EXISTS target VARCHAR",
-                "ALTER TABLE notifications ADD COLUMN IF NOT EXISTS payload JSONB",
-            ]
-            for stmt in alter_statements:
-                await conn.execute(text(stmt))
-            logger.info("Notifications table columns ensured via ALTER IF NOT EXISTS")
-        except Exception as e:
-            logger.exception("Failed ensuring notifications columns: %s", e)
+            # Ensure notifications table has all required columns (idempotent)
+            try:
+                alter_statements = [
+                    "ALTER TABLE notifications ADD COLUMN IF NOT EXISTS sent_at TIMESTAMPTZ",
+                    "ALTER TABLE notifications ADD COLUMN IF NOT EXISTS delivery_latency_ms INTEGER",
+                    "ALTER TABLE notifications ADD COLUMN IF NOT EXISTS chat_id VARCHAR",
+                    "ALTER TABLE notifications ADD COLUMN IF NOT EXISTS channel VARCHAR",
+                    "ALTER TABLE notifications ADD COLUMN IF NOT EXISTS target VARCHAR",
+                    "ALTER TABLE notifications ADD COLUMN IF NOT EXISTS payload JSONB",
+                ]
+                for stmt in alter_statements:
+                    await conn.execute(text(stmt))
+                logger.info("Notifications table columns ensured via ALTER IF NOT EXISTS")
+            except Exception as e:
+                logger.exception("Failed ensuring notifications columns: %s", e)
+
+            # Ensure transactions table has updated_at column (idempotent)
+            try:
+                await conn.execute(text("ALTER TABLE transactions_table ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ"))
+                logger.info("Transactions table ensured updated_at column")
+            except Exception as e:
+                logger.exception("Failed ensuring transactions updated_at column: %s", e)
 
     # Telegram bot disabled
     # asyncio.create_task(run_bot())

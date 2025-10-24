@@ -36,6 +36,35 @@ async def ingest_transaction(tx: TransactionCreate, db: AsyncSession):
             "correlation_id": existing.correlation_id,
             "status": existing.status
         })
+        # Если Redis был перезапущен и стрим пуст, повторно поставим в очередь
+        # только когда статус ещё не финальный
+        if str(existing.status).lower() in ("queued", "processing"):
+            try:
+                corr = existing.correlation_id or tx.correlation_id
+                payload_json = tx.model_dump_json()
+                lua = """
+                local in_set = redis.call('SISMEMBER', KEYS[2], ARGV[1])
+                if in_set == 1 then
+                    return 0
+                else
+                    redis.call('XADD', KEYS[1], '*', 'tx_id', ARGV[1], 'correlation_id', ARGV[2], 'payload', ARGV[3])
+                    redis.call('SADD', KEYS[2], ARGV[1])
+                    return 1
+                end
+                """
+                res = await REDIS.eval(lua, 2, REDIS_STREAM_KEY, REDIS_INSTREAM_SET, tx.id, corr, payload_json)
+                if res == 1:
+                    logger.info("Re-queued existing transaction to redis stream", extra={
+                        "tx_id": tx.id,
+                        "correlation_id": corr
+                    })
+            except Exception as e:
+                logger.warning("Failed to re-queue existing transaction", extra={
+                    "tx_id": tx.id,
+                    "correlation_id": existing.correlation_id,
+                    "error": str(e)
+                })
+
         return {
             "id": tx.id,
             "correlation_id": existing.correlation_id,
@@ -61,7 +90,8 @@ async def ingest_transaction(tx: TransactionCreate, db: AsyncSession):
         raise HTTPException(status_code=500, detail="DB error creating transaction")
 
     # Готовим данные для Redis
-    payload = json.dumps(tx.dict(), default=str)
+    # JSON строка с корректной сериализацией datetime/enum
+    payload = tx.model_dump_json()
 
     # Lua script для атомарной операции: проверка в set + добавление в stream
     lua = """

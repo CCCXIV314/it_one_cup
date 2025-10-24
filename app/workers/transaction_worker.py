@@ -87,7 +87,7 @@ class StreamWorker:
                         raise ValueError("Missing required fields: id or correlation_id")
                 except Exception as e:
                     logger.error("Error ensuring transaction exists", 
-                               extra={"error": str(e), "tx_id": tx_id, "correlation_id": correlation_id})
+                               extra={"error": str(e), "tx_id": tx.get('id'), "correlation_id": tx.get('correlation_id')})
                     # ignore creation error; continue processing existing
                     pass
 
@@ -137,8 +137,8 @@ class StreamWorker:
                         logger.error(
                             "Failed to create notification", 
                             extra={
-                                "tx_id": tx_id,
-                                "correlation_id": correlation_id,
+                                "tx_id": tx.get('id'),
+                                "correlation_id": tx.get('correlation_id'),
                                 "error": str(e)
                             }
                         )
@@ -158,13 +158,14 @@ class StreamWorker:
                     logger.warning(
                         "Failed to remove from dedup set",
                         extra={
-                            "tx_id": tx_id,
-                            "correlation_id": correlation_id,
+                            "tx_id": tx.get('id'),
+                            "correlation_id": tx.get('correlation_id'),
                             "error": str(e)
                         }
                     )
-            logger.exception("Processing failed for %s: %s", msg_id, e)
-            # DO NOT ack => stays pending; reclaim loop will handle
+        except Exception as e:
+            # Не подтверждаем, чтобы сообщение осталось pending и было перехвачено reclaim-циклом
+            logger.exception("Processing failed for %s: %s", msg_id, str(e))
         finally:
             self.semaphore.release()
 
@@ -183,8 +184,32 @@ class StreamWorker:
                     continue
 
                 for entry in pending:
-                    msg_id = entry["message_id"]
-                    idle_ms = entry["idle"]
+                    # redis-py can return dicts, tuples or objects depending on version
+                    _msg_id = None
+                    idle_ms = None
+                    try:
+                        if isinstance(entry, dict):
+                            _msg_id = entry.get("message_id") or entry.get("id") or entry.get("msg_id")
+                            idle_ms = (
+                                entry.get("idle")
+                                or entry.get("time_since_delivered")
+                                or entry.get("idle_time")
+                            )
+                        elif isinstance(entry, (list, tuple)) and len(entry) >= 4:
+                            # (message_id, consumer, idle, delivered)
+                            _msg_id = entry[0]
+                            idle_ms = entry[2]
+                        else:
+                            # Named tuple / object style
+                            _msg_id = getattr(entry, "message_id", None) or getattr(entry, "id", None)
+                            idle_ms = getattr(entry, "idle", None) or getattr(entry, "time_since_delivered", None)
+                    except Exception:
+                        _msg_id, idle_ms = None, None
+
+                    if _msg_id is None or idle_ms is None:
+                        # skip unknown entry shape
+                        continue
+                    msg_id = _msg_id
                     if idle_ms > IDLE_TIMEOUT_MS:
                         try:
                             claimed = await self.redis.xclaim(

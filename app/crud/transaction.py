@@ -26,13 +26,14 @@ async def create_transaction(session: AsyncSession, tx: TransactionCreate, corre
         return existing
 
     # Создаем новую запись с переданным correlation_id
+    # ВАЖНО: payload должен быть JSON-сериализуемым (datetime -> ISO-строки)
+    payload = tx.model_dump(mode="json")
+    payload["correlation_id"] = correlation_id
+
     values = {
         "tx_id": tx.id,
         "correlation_id": correlation_id,  # Используем переданный correlation_id
-        "payload": {
-            **tx.dict(),
-            "correlation_id": correlation_id  # Обновляем correlation_id в payload
-        },
+        "payload": payload,
         "status": "queued",
         "created_at": datetime.utcnow()
     }
@@ -73,7 +74,9 @@ async def upsert_transaction_result(session: AsyncSession, tx_payload: Dict[str,
     """
     Used by worker: write transaction processing result (status, result, reasons, etc.)
     """
-    tx_id = tx_payload.get("tx_id")
+    # tx_payload в воркере приходит из Redis payload и имеет ключ 'id',
+    # а не 'tx_id'. Поддержим оба варианта для совместимости.
+    tx_id = tx_payload.get("tx_id") or tx_payload.get("id")
     values = {
         "tx_id": tx_id,
         "payload": tx_payload,
