@@ -48,6 +48,8 @@ coverage.xml
 .hypothesis/
 .pytest_cache/
 
+/app/logs/
+
 # Translations
 *.mo
 *.pot
