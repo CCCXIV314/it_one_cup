@@ -49,6 +49,7 @@ coverage.xml
 .pytest_cache/
 
 /app/logs/
+logs/
 
 # Translations
 *.mo
