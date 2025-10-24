@@ -5,6 +5,7 @@ from fastapi import FastAPI, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from prometheus_client import generate_latest, CONTENT_TYPE_LATEST
+from sqlalchemy import text
 
 from app.api.v1.endpoints import transactions as tx_router_pkg, rules as rules_router_pkg, admin as admin_router_pkg
 from app.api import logs, metrics, stream, export
@@ -68,6 +69,22 @@ async def on_startup():
             # checkfirst=True предотвращает попытку CREATE если объект уже существует
             await conn.run_sync(Base.metadata.create_all, checkfirst=True)
         logger.info("Database metadata checked/created (checkfirst=True).")
+
+        # Ensure notifications table has all required columns (idempotent)
+        try:
+            alter_statements = [
+                "ALTER TABLE notifications ADD COLUMN IF NOT EXISTS sent_at TIMESTAMPTZ",
+                "ALTER TABLE notifications ADD COLUMN IF NOT EXISTS delivery_latency_ms INTEGER",
+                "ALTER TABLE notifications ADD COLUMN IF NOT EXISTS chat_id VARCHAR",
+                "ALTER TABLE notifications ADD COLUMN IF NOT EXISTS channel VARCHAR",
+                "ALTER TABLE notifications ADD COLUMN IF NOT EXISTS target VARCHAR",
+                "ALTER TABLE notifications ADD COLUMN IF NOT EXISTS payload JSONB",
+            ]
+            for stmt in alter_statements:
+                await conn.execute(text(stmt))
+            logger.info("Notifications table columns ensured via ALTER IF NOT EXISTS")
+        except Exception as e:
+            logger.exception("Failed ensuring notifications columns: %s", e)
 
     # Telegram bot disabled
     # asyncio.create_task(run_bot())
