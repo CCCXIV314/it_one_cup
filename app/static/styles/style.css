@@ -158,7 +158,7 @@ tbody tr:hover{background:var(--accent)}
 
 /* Индикатор состояния правила (чекбокс без логики) */
 .rule-status{
-  --s: 18px;
+  --s: 24px;
   width: var(--s);
   height: var(--s);
   border: 1.5px solid var(--subtle);
@@ -171,7 +171,14 @@ tbody tr:hover{background:var(--accent)}
   cursor: pointer;                 
   outline: none;
 }
-.rule-btn:hover .rule-status{ border-color: var(--text); }
+
+
+/* Расширяем кликабельную область вокруг квадрата */
+.rule-status::before{
+  content:"";
+  position:absolute;
+  inset:-8px;               /* +8px вокруг — попадать гораздо проще */
+}
 
 .rule-status.is-on{
   border-color: var(--text);
@@ -179,7 +186,7 @@ tbody tr:hover{background:var(--accent)}
 .rule-status.is-on::after{
   content: "";
   position: absolute;
-  left: 4px;
+  left: 6px;
   top: 1px;
   width: 6px;
   height: 10px;
@@ -187,6 +194,8 @@ tbody tr:hover{background:var(--accent)}
   border-bottom: 2px solid var(--text);
   transform: rotate(45deg);
 }
+
+.rule-btn:hover .rule-status{ border-color: var(--text); }
 
 .rule-status:focus{
   box-shadow: 0 0 0 3px rgba(200,185,172,.35);
