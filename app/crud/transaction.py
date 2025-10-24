@@ -9,19 +9,39 @@ from app.models.transaction import Transaction  # ORM model
 from app.schemas.transaction import TransactionCreate  # pydantic schema
 
 async def create_transaction(session: AsyncSession, tx: TransactionCreate, correlation_id: str) -> Transaction:
-    # idempotent insert: ON CONFLICT DO NOTHING
+    """
+    Создает новую транзакцию или возвращает существующую.
+    
+    Args:
+        session: AsyncSession для работы с БД
+        tx: Данные транзакции
+        correlation_id: Идентификатор корреляции (всегда должен быть не None)
+    
+    Returns:
+        Transaction: Созданная или существующая транзакция
+    """
+    # Проверяем существующую транзакцию по tx_id
+    existing = await get_transaction(session, tx.id)
+    if existing:
+        return existing
+
+    # Создаем новую запись с переданным correlation_id
     values = {
         "tx_id": tx.id,
-        "correlation_id": tx.correlation_id,
-        "payload": tx.dict(),
+        "correlation_id": correlation_id,  # Используем переданный correlation_id
+        "payload": {
+            **tx.dict(),
+            "correlation_id": correlation_id  # Обновляем correlation_id в payload
+        },
         "status": "queued",
         "created_at": datetime.utcnow()
     }
+    
     stmt = pg_insert(Transaction).values(**values).on_conflict_do_nothing(index_elements=["tx_id"])
     await session.execute(stmt)
     await session.commit()
 
-    # return the transaction (existing or new)
+    # Возвращаем созданную запись
     q = select(Transaction).where(Transaction.tx_id == tx.id)
     res = await session.execute(q)
     return res.scalars().first()

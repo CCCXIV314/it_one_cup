@@ -77,11 +77,17 @@ class StreamWorker:
             async with AsyncSessionLocal() as session:  # new session per message
                 try:
                     # ensure transaction exists (idempotency)
-                    correlation_id = tx.get("id")
-                    # create_transaction will ON CONFLICT DO NOTHING
-                    # Here assuming tx conforms to TransactionCreate schema
-                    # await create_transaction(session, TransactionCreate(**tx), correlation_id)  # if you have schema
-                except Exception:
+                    # Используем id из транзакции
+                    tx_id = tx.get("id")
+                    correlation_id = tx.get("correlation_id")
+                    
+                    if not tx_id or not correlation_id:
+                        logger.error("Missing required fields", 
+                                   extra={"tx_id": tx_id, "correlation_id": correlation_id})
+                        raise ValueError("Missing required fields: id or correlation_id")
+                except Exception as e:
+                    logger.error("Error ensuring transaction exists", 
+                               extra={"error": str(e), "tx_id": tx_id, "correlation_id": correlation_id})
                     # ignore creation error; continue processing existing
                     pass
 
@@ -91,38 +97,60 @@ class StreamWorker:
                 await upsert_transaction_result(session, tx, result)
 
                 if result.get("alert"):
-                    # enqueue notification (outbox)
-                    notif_payload = {
-                        "tx_id": tx.get("id"),
-                        "channel": "webhook",  # could drive by rule severity
-                        "target": settings.WEBHOOK_DEFAULT_URL,
-                        "payload": {"tx": tx, "result": result}
-                    }
-                    # create_notification expects NotificationCreate pydantic; adapt accordingly
+                    # Создаем уведомление для алерта
                     try:
                         from app.schemas.notification import NotificationCreate
-                        notif_schema = NotificationCreate(**notif_payload)
+                        
+                        notif_schema = NotificationCreate(
+                            tx_id=tx_id,
+                            channel="webhook",  # или на основе severity правила
+                            target=settings.WEBHOOK_DEFAULT_URL,
+                            payload={
+                                "tx_id": tx_id,
+                                "correlation_id": correlation_id,
+                                "transaction": tx,
+                                "result": result
+                            }
+                        )
                         await create_notification(session, notif_schema)
+                        logger.info(
+                            "Created notification", 
+                            extra={
+                                "tx_id": tx_id, 
+                                "correlation_id": correlation_id,
+                                "channel": "webhook"
+                            }
+                        )
                     except Exception as e:
-                        logger.exception("Failed to create notification row: %s", e)
+                        logger.error(
+                            "Failed to create notification", 
+                            extra={
+                                "tx_id": tx_id,
+                                "correlation_id": correlation_id,
+                                "error": str(e)
+                            }
+                        )
 
                 proc_counter.inc()
                 if result.get("alert"):
                     alert_counter.inc()
                 processing_hist.observe(time.time() - start)
 
-            # ACK after success
-            await self.redis.xack(STREAM_KEY, GROUP, msg_id)
+                # Подтверждаем обработку сообщения
+                await self.redis.xack(STREAM_KEY, GROUP, msg_id)
 
-            # IMPORTANT: remove from in-stream dedup set so reclaim/ingest can re-queue if needed later
-            try:
-                if correlation_id:
-                    await self.redis.srem("transactions:in_stream", correlation_id)
-            except Exception as e:
-                # не ломаем обработку если srem упал — просто логируем
-                logger.warning("Failed to SREM tx_id from in_stream", extra={"tx_id": correlation_id, "error": str(e)})
-
-        except Exception as e:
+                # Удаляем из множества дедупликации входящих транзакций
+                try:
+                    await self.redis.srem("transactions:in_stream", tx_id)
+                except Exception as e:
+                    logger.warning(
+                        "Failed to remove from dedup set",
+                        extra={
+                            "tx_id": tx_id,
+                            "correlation_id": correlation_id,
+                            "error": str(e)
+                        }
+                    )
             logger.exception("Processing failed for %s: %s", msg_id, e)
             # DO NOT ack => stays pending; reclaim loop will handle
         finally:

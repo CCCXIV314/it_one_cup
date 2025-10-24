@@ -48,24 +48,62 @@ async def _send_webhook(target: str, payload: dict):
 
 async def process_one_notification(session, notif):
     """
-    notif: ORM Notification object
+    Обрабатывает одно уведомление:
+    - отправляет через соответствующий канал
+    - обновляет статус в БД
+    - обновляет метрики
+    
+    Args:
+        session: SQLAlchemy session
+        notif: ORM модель уведомления
     """
     attempts = notif.attempts or 0
+    start = time.time()
+    
     try:
-        start = time.time()
+        # Валидируем обязательные поля
+        if not notif.channel or not notif.target:
+            raise ValueError(f"Missing required fields: channel={notif.channel}, target={notif.target}")
+
+        # Отправляем уведомление через соответствующий сервис
         if notif.channel == "telegram":
             await _send_telegram(str(notif.target), notif.payload.get("message", "Alert"))
         elif notif.channel == "webhook":
             await _send_webhook(str(notif.target), notif.payload)
         else:
-            raise RuntimeError("Unknown notification channel")
-        # success
+            raise ValueError(f"Unknown notification channel: {notif.channel}")
+
+        # Помечаем как успешно отправленное
         await mark_notification_sent(session, notif.id)
+        
+        # Обновляем метрики
+        duration = time.time() - start
         notif_sent.inc()
-        notif_latency.observe(time.time() - start)
+        notif_latency.observe(duration)
+        
+        logger.info(
+            "Notification processed successfully",
+            extra={
+                "notif_id": notif.id,
+                "tx_id": notif.tx_id,
+                "channel": notif.channel,
+                "duration": duration
+            }
+        )
+        
     except Exception as e:
         attempts += 1
-        logger.exception("Notification send failed: %s", e)
+        logger.error(
+            "Failed to process notification",
+            extra={
+                "notif_id": notif.id,
+                "tx_id": notif.tx_id,
+                "channel": getattr(notif, 'channel', 'unknown'),
+                "error": str(e),
+                "attempts": attempts
+            }
+        )
+        
         await mark_notification_failed(session, notif.id, str(e), attempts)
         notif_failed.inc()
 

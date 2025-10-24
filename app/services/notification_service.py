@@ -8,40 +8,95 @@ MAX_ATTEMPTS = getattr(settings, "NOTIF_MAX_ATTEMPTS", 5)
 
 async def send_notification(notif: dict, db):
     """
-    notif: dict-like object representing notification from DB, expected keys:
-      - id, provider, message, attempts, chat_id (for telegram), etc.
-    db: AsyncSession
+    Отправляет уведомление через соответствующий канал
+    
+    Args:
+        notif (dict): Уведомление из БД с полями:
+            - id: ID уведомления
+            - tx_id: ID транзакции
+            - channel: канал отправки (webhook/telegram)
+            - target: URL для webhook или chat_id для telegram
+            - payload: данные для отправки
+            - attempts: количество попыток
+        db (AsyncSession): сессия БД
     """
     start = datetime.utcnow()
     notif_id = notif.get('id')
+    tx_id = notif.get('tx_id')
+    channel = notif.get('channel')
+    target = notif.get('target')
+    payload = notif.get('payload', {})
+
+    logger.info(
+        "Sending notification", 
+        extra={
+            "notif_id": notif_id,
+            "tx_id": tx_id,
+            "channel": channel
+        }
+    )
+
     try:
-        if notif.get('provider') == "webhook":
-            url = notif.get('webhook_url') or getattr(settings, "webhook_url", None)
-            if not url:
+        if channel == "webhook":
+            if not target:
                 raise ValueError("No webhook URL configured")
             async with aiohttp.ClientSession() as session:
-                async with session.post(url, json=notif.get('message', {})) as resp:
+                async with session.post(target, json=payload) as resp:
                     if resp.status >= 400:
-                        raise ValueError(f"Webhook returned status {resp.status}")
-        elif notif.get('provider') == "telegram":
-            # Telegram send
-            url = f"https://api.telegram.org/bot{getattr(settings, 'telegram_bot_token', '')}/sendMessage"
-            payload = {"chat_id": notif.get('chat_id'), "text": notif.get('message')}
+                        text = await resp.text()
+                        raise ValueError(f"Webhook returned status {resp.status}: {text}")
+                    
+        elif channel == "telegram":
+            if not settings.TELEGRAM_BOT_TOKEN:
+                raise ValueError("Telegram bot token not configured")
+            
+            url = f"https://api.telegram.org/bot{settings.TELEGRAM_BOT_TOKEN}/sendMessage"
+            telegram_payload = {
+                "chat_id": target,
+                "text": str(payload.get('message', 'Alert'))  # ensure text is string
+            }
+            
             async with aiohttp.ClientSession() as session:
-                async with session.post(url, json=payload) as resp:
+                async with session.post(url, json=telegram_payload) as resp:
                     if resp.status >= 400:
                         text = await resp.text()
                         raise ValueError(f"Telegram returned status {resp.status}: {text}")
         else:
-            # other providers (email, sms) could be added
-            raise ValueError("Unsupported provider")
+            raise ValueError(f"Unsupported notification channel: {channel}")
 
+        # Вычисляем латентность в миллисекундах
         latency = int((datetime.utcnow() - start).total_seconds() * 1000)
-        # mark sent
-        await update_notification_status(db, notif_id, "sent", sent_at=datetime.utcnow(), delivery_latency_ms=latency)
-        logger.info("Notification sent", extra={"notif_id": notif_id, "latency_ms": latency})
+        
+        # Помечаем как отправленное
+        await update_notification_status(
+            db, 
+            notif_id, 
+            "sent", 
+            sent_at=datetime.utcnow(), 
+            delivery_latency_ms=latency
+        )
+        
+        logger.info(
+            "Notification sent successfully", 
+            extra={
+                "notif_id": notif_id,
+                "tx_id": tx_id,
+                "channel": channel,
+                "latency_ms": latency
+            }
+        )
+            
     except Exception as e:
-        # Retry logic
         attempts = (notif.get("attempts") or 0) + 1
         await mark_notification_failed(db, notif_id, str(e), attempts)
-        logger.error("Notification failed; scheduled retry if attempts left", extra={"notif_id": notif_id, "error": str(e), "attempts": attempts})
+        
+        logger.error(
+            "Notification failed", 
+            extra={
+                "notif_id": notif_id,
+                "tx_id": tx_id,
+                "channel": channel,
+                "error": str(e),
+                "attempts": attempts
+            }
+        )
