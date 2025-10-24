@@ -102,18 +102,22 @@ function toUpdatePayload({field, op, value}){
 /* ========= Рендер ========= */
 function ruleItemHTML(rule) {
   const title = (rule.name || 'Без названия');
+  const onClass = rule.enabled ? 'is-on' : '';  // <-- добавили класс
+  const aria = rule.enabled ? 'true' : 'false';
+
   return `
     <div class="rule-item" data-rule="${rule.id}">
       <button class="rule-btn" type="button" data-rule="${rule.id}">
         <span>${title}</span>
-        <span class="rule-status" role="checkbox"
-              aria-checked="${rule.enabled ? 'true' : 'false'}"
+        <span class="rule-status ${onClass}" role="checkbox"
+              aria-checked="${aria}"
               tabindex="0" aria-label="Включить правило"></span>
       </button>
       <button class="rule-delete" type="button" data-rule="${rule.id}" aria-label="Удалить правило ${title}"></button>
     </div>
   `.trim();
 }
+
 function renderRules() {
   const html = [...RULES].sort((a,b)=>Number(a.id)-Number(b.id)).map(ruleItemHTML).join('\n');
   rulesList.innerHTML = html;
