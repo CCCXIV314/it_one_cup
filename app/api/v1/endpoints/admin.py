@@ -3,6 +3,11 @@ from fastapi.responses import FileResponse
 
 router = APIRouter()
 
+@router.get("")
+@router.get("/")
+async def admin_index():
+    return FileResponse("app/static/index.html")
+
 @router.get("/transactions")
 def admin_transactions():
     return FileResponse("app/static/transactions.html")

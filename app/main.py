@@ -17,7 +17,8 @@ from app.utils.logger import logger
 # workers
 from app.workers.transaction_worker import start_transaction_worker
 from app.workers.notification_worker import start_notification_worker
-from app.services.telegram_bot import run_bot
+# Telegram bot is disabled for now
+# from app.services.telegram_bot import run_bot
 
 # logger = logging.getLogger(__name__)
 
@@ -45,7 +46,9 @@ app.include_router(metrics.router)
 app.include_router(stream.router)
 app.include_router(export.router)
 
+# Монтируем статические файлы
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
+app.mount("/api/v1/admin/", StaticFiles(directory="app/static"), name="admin_static")
 
 @app.get("/metrics")
 async def metrics():
@@ -65,10 +68,10 @@ async def on_startup():
             # checkfirst=True предотвращает попытку CREATE если объект уже существует
             await conn.run_sync(Base.metadata.create_all, checkfirst=True)
         logger.info("Database metadata checked/created (checkfirst=True).")
-        
-        # Запускаем Telegram бота в отдельной задаче
-        asyncio.create_task(run_bot())
-        logger.info("Telegram bot started")
+
+    # Telegram bot disabled
+    # asyncio.create_task(run_bot())
+    # logger.info("Telegram bot started")
     except Exception as e:
         # логируем подробности и пробрасываем исключение, чтобы знали причину старта
         logger.exception("Failed to create/check database schema on startup: %s", e)

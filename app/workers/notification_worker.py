@@ -29,15 +29,9 @@ NOTIF_MAX_RETRIES = 5
 BACKOFF_BASE = 2.0
 
 async def _send_telegram(target: str, payload: dict):
-    from app.services.telegram_bot import send_alert_notification
-    
-    # Форматируем сообщение для отправки
-    success = await send_alert_notification(
-        chat_id=target,
-        transaction_data=payload
-    )
-    if not success:
-        raise RuntimeError("Failed to send telegram notification")
+    # Telegram bot is disabled intentionally
+    logger.warning("Telegram notifications are disabled", extra={"target": target})
+    raise RuntimeError("Telegram bot disabled")
 
 async def _send_webhook(target: str, payload: dict):
     async with aiohttp.ClientSession() as sess:
