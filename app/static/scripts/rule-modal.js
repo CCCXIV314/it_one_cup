@@ -8,6 +8,7 @@ const rulesList = document.querySelector('.rules-list');
 
 /* Редактирование существующего правила */
 const editModal = document.getElementById('rule-config-modal');
+const editFieldSelect = document.getElementById('edit-field-select'); // важно: уникальный id в HTML
 const opSelect = document.getElementById('op-select');
 const thresholdInput = document.getElementById('threshold-input');
 const cancelBtn = document.getElementById('cancel-btn');
@@ -29,13 +30,6 @@ let RULES = [];
 let currentRuleId = null;
 
 /* ========= Утилиты ========= */
-function setFieldRadios(name, value) {
-  document.querySelectorAll(`input[name="${name}"]`).forEach(r => { r.checked = (r.value === value); });
-}
-function getCheckedRadio(name, fallback) {
-  const r = document.querySelector(`input[name="${name}"]:checked`);
-  return r ? r.value : fallback;
-}
 function toggleIndicator(el, enabled) {
   if (!el) return;
   if (enabled) { el.classList.add('is-on'); el.setAttribute('aria-checked','true'); }
@@ -72,13 +66,13 @@ const RulesAPI = {
 };
 
 /* ========= Трансформация RuleResponse <-> UI ========= */
-// Ожидаем от бэка RuleResponse с полями: id, name, enabled, type, config:{field,op,value}
+// Ожидаем RuleResponse: { id, name, enabled, type, config:{field,op,value} }
 function toUI(ruleResp){
   const cfg = ruleResp?.config || {};
   return {
     id: ruleResp.id,
     name: ruleResp.name ?? '',
-    enabled: !!ruleResp.enabled,
+    enabled: ruleResp.enabled ?? true,   // по умолчанию включено
     field: cfg.field ?? 'timestamp',
     op: cfg.op ?? '>',
     value: Number(cfg.value ?? 10)
@@ -93,16 +87,13 @@ function toCreatePayload({name, field, op, value, enabled}){
   };
 }
 function toUpdatePayload({field, op, value}){
-  return {
-    // name не редактируем в этой модалке; при необходимости добавите
-    config: { field, op, value }
-  };
+  return { config: { field, op, value } };
 }
 
 /* ========= Рендер ========= */
 function ruleItemHTML(rule) {
   const title = (rule.name || 'Без названия');
-  const onClass = rule.enabled ? 'is-on' : '';  // <-- добавили класс
+  const onClass = rule.enabled ? 'is-on' : '';
   const aria = rule.enabled ? 'true' : 'false';
 
   return `
@@ -117,7 +108,6 @@ function ruleItemHTML(rule) {
     </div>
   `.trim();
 }
-
 function renderRules() {
   const html = [...RULES].sort((a,b)=>Number(a.id)-Number(b.id)).map(ruleItemHTML).join('\n');
   rulesList.innerHTML = html;
@@ -125,6 +115,7 @@ function renderRules() {
 
 /* ========= Делегирование по списку ========= */
 rulesList.addEventListener('click', async (e) => {
+  // Удаление
   const delBtn = e.target.closest('.rule-delete');
   if (delBtn) {
     const id = delBtn.dataset.rule;
@@ -136,6 +127,7 @@ rulesList.addEventListener('click', async (e) => {
     return;
   }
 
+  // Чекпоинт
   const indicator = e.target.closest('.rule-status');
   const btn = e.target.closest('.rule-btn');
 
@@ -157,6 +149,7 @@ rulesList.addEventListener('click', async (e) => {
     return;
   }
 
+  // Открытие модалки редактирования
   if (btn) openEditModal(btn.dataset.rule);
 });
 
@@ -174,8 +167,7 @@ function openEditModal(id) {
   const rule = byId(id); if (!rule) return;
   currentRuleId = rule.id;
 
-  // используем существующие радиокнопки из вашей модалки редактирования
-  setFieldRadios('field', rule.field);
+  if (editFieldSelect) editFieldSelect.value = rule.field;
   opSelect.value = rule.op;
   thresholdInput.value = rule.value;
 
@@ -190,7 +182,7 @@ function closeEditModal() {
 }
 async function saveEditModal() {
   if (currentRuleId == null) return;
-  const field = getCheckedRadio('field','timestamp');
+  const field = editFieldSelect ? editFieldSelect.value : 'timestamp';
   const op = opSelect.value;
   const value = Number(thresholdInput.value)||0;
 
@@ -201,7 +193,6 @@ async function saveEditModal() {
 
   try {
     const updated = await RulesAPI.update(currentRuleId, toUpdatePayload({field,op,value}));
-    // если бэк вернёт RuleResponse — обновим по факту
     if (updated && updated.id!=null) replaceRuleInState(toUI(updated));
     closeEditModal();
   } catch (err){
@@ -244,7 +235,7 @@ async function saveAddModal() {
     field: addFieldSelect.value,
     op: addOpSelect.value,
     value: Number(addThresholdInput.value)||0,
-    enabled: true
+    enabled: true   // по умолчанию включаем
   });
 
   try {
@@ -271,8 +262,8 @@ addThresholdInput.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') saveAddModal();
 });
 
-/* ========= Инициализация ========= */
-async function init(){
+/* ========= Инициализация правил ========= */
+async function initRules(){
   try {
     const list = await RulesAPI.list();
     RULES = Array.isArray(list) ? list.map(toUI) : [];
@@ -282,4 +273,96 @@ async function init(){
     alert('Не удалось загрузить правила');
   }
 }
-init();
+
+/* ========= Транзакции: рендер в таблицу (пуллинг) ========= */
+const TX_POLL_MS = 3000;   // период опроса
+const TX_LIMIT   = 10;     // строк на экране
+let   txTimer    = null;
+let   txAbort    = null;
+
+const txBody = document.getElementById('tx-body');
+
+function fmtAmount(v) {
+  if (v == null || v === '') return '';
+  const n = Number(v);
+  return Number.isFinite(n) ? n.toFixed(2) : String(v);
+}
+function safe(v){ return v == null ? '' : String(v); }
+
+function txRowHTML(tx) {
+  const tid  = safe(tx.transaction_id);
+  const ts   = safe(tx.timestamp);
+  const snd  = safe(tx.sender_account);
+  const rcv  = safe(tx.receiver_account);
+  const amt  = fmtAmount(tx.amount);
+  const ttype= safe(tx.transaction_type);
+  const fraud= tx.is_fraud == null ? '' : String(tx.is_fraud);
+
+  return `<tr>
+    <td>${tid}</td>
+    <td>${ts}</td>
+    <td>${snd}</td>
+    <td>${rcv}</td>
+    <td>${amt}</td>
+    <td>${ttype}</td>
+    <td>${fraud}</td>
+  </tr>`;
+}
+
+async function fetchTransactions() {
+  if (txAbort) txAbort.abort();
+  txAbort = new AbortController();
+
+  const url = `${API_BASE}/transactions/?limit=${TX_LIMIT}`;
+  const res = await fetch(url, { signal: txAbort.signal });
+  if (!res.ok) {
+    const text = await res.text().catch(()=> '');
+    throw new Error(`${res.status} ${res.statusText}: ${text || 'transactions fetch error'}`);
+  }
+  return res.json();
+}
+
+function sortByTimestampDesc(list) {
+  return [...list].sort((a,b) => {
+    const ta = Date.parse(a?.timestamp || '') || 0;
+    const tb = Date.parse(b?.timestamp || '') || 0;
+    return tb - ta;
+  });
+}
+
+async function renderTransactionsOnce() {
+  if (!txBody) return;
+  try {
+    const list = await fetchTransactions();
+    const arr = Array.isArray(list) ? list : [];
+    const top = sortByTimestampDesc(arr).slice(0, TX_LIMIT);
+
+    if (top.length === 0) {
+      txBody.innerHTML = `<tr><td colspan="7" style="text-align:center; color: var(--subtle);">Нет данных</td></tr>`;
+      return;
+    }
+    txBody.innerHTML = top.map(txRowHTML).join('');
+  } catch (e) {
+    console.error('Transactions update failed:', e);
+  }
+}
+
+function startTransactionsPolling() {
+  stopTransactionsPolling();
+  renderTransactionsOnce();
+  txTimer = setInterval(renderTransactionsOnce, TX_POLL_MS);
+}
+function stopTransactionsPolling() {
+  if (txTimer) { clearInterval(txTimer); txTimer = null; }
+  if (txAbort) { txAbort.abort(); txAbort = null; }
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') startTransactionsPolling();
+  else stopTransactionsPolling();
+});
+
+/* ========= Старт ========= */
+(async function init(){
+  await initRules();
+  startTransactionsPolling();
+})();
