@@ -50,16 +50,29 @@
         <h2 id="modal-title">Настройка правила</h2>
 
         <div class="modal__row">
-          <label class="modal__label">Поле (выберите одно)</label>
-          <div class="options-grid" id="field-group">
-            <label class="option"><input type="radio" name="field" value="Timestamp"> <span>Timestamp</span></label>
-            <label class="option"><input type="radio" name="field" value="Sender_account"> <span>Sender_account</span></label>
-            <label class="option"><input type="radio" name="field" value="Receiver_account"> <span>Receiver_account</span></label>
-            <label class="option"><input type="radio" name="field" value="Amount"> <span>Amount</span></label>
-            <label class="option"><input type="radio" name="field" value="Transaction_type"> <span>Transaction_type</span></label>
-            <label class="option"><input type="radio" name="field" value="Is_fraud"> <span>Is_fraud</span></label>
-          </div>
+          <label class="modal__label" for="add-field-select">Поле</label>
+          <select id="add-field-select" class="modal__select" aria-label="Поле">
+            <option value="transaction_id">transaction_id</option>
+            <option value="timestamp" selected>timestamp</option>
+            <option value="sender_account">sender_account</option>
+            <option value="receiver_account">receiver_account</option>
+            <option value="amount">amount</option>
+            <option value="transaction_type">transaction_type</option>
+            <option value="merchant_category">merchant_category</option>
+            <option value="location">location</option>
+            <option value="device_used">device_used</option>
+            <option value="is_fraud">is_fraud</option>
+            <option value="fraud_type">fraud_type</option>
+            <option value="time_since_last_transaction">time_since_last_transaction</option>
+            <option value="spending_deviation_score">spending_deviation_score</option>
+            <option value="velocity_score">velocity_score</option>
+            <option value="geo_anomaly_score">geo_anomaly_score</option>
+            <option value="payment_channel">payment_channel</option>
+            <option value="ip_address">ip_address</option>
+            <option value="device_hash">device_hash</option>
+          </select>
         </div>
+        
 
         <div class="modal__row">
           <label class="modal__label" for="op-select">Операция</label>
@@ -93,20 +106,33 @@
 
         <div class="modal__row">
           <label class="modal__label" for="rule-name-input">Название правила</label>
-          <input type="text" id="rule-name-input" class="modal__input" placeholder="Например: Лимит по сумме" />
+          <input type="text" id="rule-name-input" class="modal__input" placeholder="Новое правило" />
         </div>
 
         <div class="modal__row">
-          <label class="modal__label">Поле (выберите одно)</label>
-          <div class="options-grid">
-            <label class="option"><input type="radio" name="add_field" value="Timestamp" checked> <span>Timestamp</span></label>
-            <label class="option"><input type="radio" name="add_field" value="Sender_account"> <span>Sender_account</span></label>
-            <label class="option"><input type="radio" name="add_field" value="Receiver_account"> <span>Receiver_account</span></label>
-            <label class="option"><input type="radio" name="add_field" value="Amount"> <span>Amount</span></label>
-            <label class="option"><input type="radio" name="add_field" value="Transaction_type"> <span>Transaction_type</span></label>
-            <label class="option"><input type="radio" name="add_field" value="Is_fraud"> <span>Is_fraud</span></label>
-          </div>
+          <label class="modal__label" for="add-field-select">Поле</label>
+          <select id="add-field-select" class="modal__select" aria-label="Поле">
+            <option value="transaction_id">transaction_id</option>
+            <option value="timestamp" selected>timestamp</option>
+            <option value="sender_account">sender_account</option>
+            <option value="receiver_account">receiver_account</option>
+            <option value="amount">amount</option>
+            <option value="transaction_type">transaction_type</option>
+            <option value="merchant_category">merchant_category</option>
+            <option value="location">location</option>
+            <option value="device_used">device_used</option>
+            <option value="is_fraud">is_fraud</option>
+            <option value="fraud_type">fraud_type</option>
+            <option value="time_since_last_transaction">time_since_last_transaction</option>
+            <option value="spending_deviation_score">spending_deviation_score</option>
+            <option value="velocity_score">velocity_score</option>
+            <option value="geo_anomaly_score">geo_anomaly_score</option>
+            <option value="payment_channel">payment_channel</option>
+            <option value="ip_address">ip_address</option>
+            <option value="device_hash">device_hash</option>
+          </select>
         </div>
+        
 
         <div class="modal__row">
           <label class="modal__label" for="add-op-select">Операция</label>

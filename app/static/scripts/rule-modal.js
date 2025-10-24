@@ -1,67 +1,34 @@
 'use strict';
 
-/* ===== Константы и ключи ===== */
-const DEFAULTS = { name: '', field: 'Timestamp', op: '>', value: 10, enabled: false };
-const LS_KEY = 'finradar_rule_state_v2';
+/* ========= Настройки API ========= */
+const API_BASE = '/api/v1';
 
-/* ===== Ссылки на DOM ===== */
+/* ========= DOM ========= */
 const rulesList = document.querySelector('.rules-list');
 
-/* Модалка редактирования существующего правила */
+/* Редактирование существующего правила */
 const editModal = document.getElementById('rule-config-modal');
 const opSelect = document.getElementById('op-select');
 const thresholdInput = document.getElementById('threshold-input');
 const cancelBtn = document.getElementById('cancel-btn');
 const saveBtn = document.getElementById('save-btn');
 
-/* Модалка добавления нового правила */
+/* Добавление нового правила */
 const addModal = document.getElementById('add-rule-modal');
 const addRuleBtn = document.getElementById('add-rule-btn');
 const addNameInput = document.getElementById('rule-name-input');
+const addFieldSelect = document.getElementById('add-field-select');
 const addOpSelect = document.getElementById('add-op-select');
 const addThresholdInput = document.getElementById('add-threshold-input');
 const addCancelBtn = document.getElementById('add-cancel-btn');
 const addSaveBtn = document.getElementById('add-save-btn');
 
-/* ===== Память (рантайм) ===== */
-// RULE_STATE: Map<string, {name, field, op, value, enabled}>
-const RULE_STATE = new Map();
-let currentBtn = null; // активная .rule-btn при редактировании
-let nextId = 6;        // после 1..5
+/* ========= Состояние ========= */
+// UI-правило: { id, name, enabled, field, op, value }
+let RULES = [];
+let currentRuleId = null;
 
-/* ===== LocalStorage ===== */
-function loadFromLS() {
-  try {
-    const raw = localStorage.getItem(LS_KEY);
-    if (!raw) return;
-    const data = JSON.parse(raw); // { entries: [[id, state], ...], nextId: N }
-    if (data && Array.isArray(data.entries)) {
-      RULE_STATE.clear();
-      for (const [id, state] of data.entries) {
-        RULE_STATE.set(String(id), {
-          name: state?.name ?? '',
-          field: state?.field ?? DEFAULTS.field,
-          op: state?.op ?? DEFAULTS.op,
-          value: Number(state?.value ?? DEFAULTS.value),
-          enabled: Boolean(state?.enabled)
-        });
-      }
-      nextId = Number(data.nextId) || 6;
-    }
-  } catch { /* игнор */ }
-}
-
-function saveToLS() {
-  const entries = [...RULE_STATE.entries()];
-  localStorage.setItem(LS_KEY, JSON.stringify({ entries, nextId }));
-}
-
-function getRuleState(id) {
-  if (!RULE_STATE.has(id)) RULE_STATE.set(id, { ...DEFAULTS, name: `Новое правило` });
-  return RULE_STATE.get(id);
-}
-
-/* ===== Утилиты ===== */
+/* ========= Утилиты ========= */
 function setFieldRadios(name, value) {
   document.querySelectorAll(`input[name="${name}"]`).forEach(r => { r.checked = (r.value === value); });
 }
@@ -70,44 +37,98 @@ function getCheckedRadio(name, fallback) {
   return r ? r.value : fallback;
 }
 function toggleIndicator(el, enabled) {
-  if (enabled) {
-    el.classList.add('is-on'); el.setAttribute('aria-checked', 'true');
-  } else {
-    el.classList.remove('is-on'); el.setAttribute('aria-checked', 'false');
-  }
+  if (!el) return;
+  if (enabled) { el.classList.add('is-on'); el.setAttribute('aria-checked','true'); }
+  else { el.classList.remove('is-on'); el.setAttribute('aria-checked','false'); }
+}
+function byId(id){ return RULES.find(r => String(r.id) === String(id)); }
+function replaceRuleInState(rule){
+  const idx = RULES.findIndex(r => r.id === rule.id);
+  if (idx >= 0) RULES[idx] = rule; else RULES.push(rule);
 }
 
-/* ===== Рендер ===== */
-function ruleItemHTML(id, name, enabled) {
+/* ========= API ========= */
+async function api(path, opts = {}) {
+  const res = await fetch(`${API_BASE}${path}`, {
+    method: opts.method || 'GET',
+    headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
+    body: opts.body ? JSON.stringify(opts.body) : undefined,
+    credentials: 'include'
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(()=> '');
+    throw new Error(`${res.status} ${res.statusText}: ${text || 'API error'}`);
+  }
+  if (res.status === 204) return null;
+  return res.json();
+}
+
+const RulesAPI = {
+  list: () => api('/rules/'),
+  create: (payload) => api('/rules/', { method:'POST', body: payload }),
+  update: (id, payload) => api(`/rules/${id}`, { method:'PUT', body: payload }),
+  toggle: (id, enabled) => api(`/rules/${id}/toggle?enabled=${enabled}`, { method:'POST' }),
+  remove: (id) => api(`/rules/${id}`, { method:'DELETE' })
+};
+
+/* ========= Трансформация RuleResponse <-> UI ========= */
+// Ожидаем от бэка RuleResponse с полями: id, name, enabled, type, config:{field,op,value}
+function toUI(ruleResp){
+  const cfg = ruleResp?.config || {};
+  return {
+    id: ruleResp.id,
+    name: ruleResp.name ?? '',
+    enabled: !!ruleResp.enabled,
+    field: cfg.field ?? 'timestamp',
+    op: cfg.op ?? '>',
+    value: Number(cfg.value ?? 10)
+  };
+}
+function toCreatePayload({name, field, op, value, enabled}){
+  return {
+    name: name ?? '',
+    type: 'threshold',
+    config: { field, op, value },
+    enabled: !!enabled
+  };
+}
+function toUpdatePayload({field, op, value}){
+  return {
+    // name не редактируем в этой модалке; при необходимости добавите
+    config: { field, op, value }
+  };
+}
+
+/* ========= Рендер ========= */
+function ruleItemHTML(rule) {
+  const title = (rule.name || 'Без названия');
   return `
-    <div class="rule-item" data-rule="${id}">
-      <button class="rule-btn" type="button" data-rule="${id}">
-        <span>${name || `Новое правило`}</span>
+    <div class="rule-item" data-rule="${rule.id}">
+      <button class="rule-btn" type="button" data-rule="${rule.id}">
+        <span>${title}</span>
         <span class="rule-status" role="checkbox"
-              aria-checked="${enabled ? 'true' : 'false'}"
+              aria-checked="${rule.enabled ? 'true' : 'false'}"
               tabindex="0" aria-label="Включить правило"></span>
       </button>
-      <button class="rule-delete" type="button" data-rule="${id}" aria-label="Удалить правило ${name || id}"></button>
+      <button class="rule-delete" type="button" data-rule="${rule.id}" aria-label="Удалить правило ${title}"></button>
     </div>
   `.trim();
 }
-
 function renderRules() {
-  const items = [...RULE_STATE.entries()]
-    .sort((a,b) => Number(a[0]) - Number(b[0]))
-    .map(([id, st]) => ruleItemHTML(id, st.name, st.enabled))
-    .join('\n');
-  rulesList.innerHTML = items;
+  const html = [...RULES].sort((a,b)=>Number(a.id)-Number(b.id)).map(ruleItemHTML).join('\n');
+  rulesList.innerHTML = html;
 }
 
-/* ===== Делегирование событий по списку правил ===== */
-rulesList.addEventListener('click', (e) => {
+/* ========= Делегирование по списку ========= */
+rulesList.addEventListener('click', async (e) => {
   const delBtn = e.target.closest('.rule-delete');
   if (delBtn) {
     const id = delBtn.dataset.rule;
-    RULE_STATE.delete(id);
-    saveToLS();
+    const backup = RULES.slice();
+    RULES = RULES.filter(r => String(r.id)!==String(id));
     renderRules();
+    try { await RulesAPI.remove(id); }
+    catch (err){ console.error(err); RULES = backup; renderRules(); alert('Не удалось удалить правило'); }
     return;
   }
 
@@ -117,14 +138,22 @@ rulesList.addEventListener('click', (e) => {
   if (indicator && btn) {
     e.stopPropagation();
     const id = btn.dataset.rule;
-    const st = getRuleState(id);
-    st.enabled = !st.enabled;
-    toggleIndicator(indicator, st.enabled);
-    saveToLS();
+    const rule = byId(id); if (!rule) return;
+    const old = rule.enabled;
+    rule.enabled = !old;
+    toggleIndicator(indicator, rule.enabled);
+    try {
+      await RulesAPI.toggle(id, rule.enabled);
+    } catch (err){
+      console.error(err);
+      rule.enabled = old;
+      toggleIndicator(indicator, old);
+      alert('Не удалось изменить статус правила');
+    }
     return;
   }
 
-  if (btn) openEditModal(btn);
+  if (btn) openEditModal(btn.dataset.rule);
 });
 
 rulesList.addEventListener('keydown', (e) => {
@@ -132,48 +161,53 @@ rulesList.addEventListener('keydown', (e) => {
   const btn = e.target.closest('.rule-btn');
   if (indicator && btn && (e.key === ' ' || e.key === 'Spacebar' || e.key === 'Enter')) {
     e.preventDefault(); e.stopPropagation();
-    const id = btn.dataset.rule;
-    const st = getRuleState(id);
-    st.enabled = !st.enabled;
-    toggleIndicator(indicator, st.enabled);
-    saveToLS();
+    indicator.click();
   }
 });
 
-/* ===== Редактирование существующего правила ===== */
-function openEditModal(btn) {
-  currentBtn = btn;
-  const id = btn.dataset.rule;
-  const st = getRuleState(id);
+/* ========= Редактирование ========= */
+function openEditModal(id) {
+  const rule = byId(id); if (!rule) return;
+  currentRuleId = rule.id;
 
-  setFieldRadios('field', st.field);
-  opSelect.value = st.op;
-  thresholdInput.value = st.value;
+  // используем существующие радиокнопки из вашей модалки редактирования
+  setFieldRadios('field', rule.field);
+  opSelect.value = rule.op;
+  thresholdInput.value = rule.value;
 
   editModal.classList.add('is-open');
-  editModal.setAttribute('aria-hidden', 'false');
+  editModal.setAttribute('aria-hidden','false');
   setTimeout(() => thresholdInput.focus(), 0);
 }
 function closeEditModal() {
   editModal.classList.remove('is-open');
-  editModal.setAttribute('aria-hidden', 'true');
-  if (currentBtn) currentBtn.focus();
-  currentBtn = null;
+  editModal.setAttribute('aria-hidden','true');
+  currentRuleId = null;
 }
-function saveEditModal() {
-  if (!currentBtn) return;
-  const id = currentBtn.dataset.rule;
-  const st = getRuleState(id);
+async function saveEditModal() {
+  if (currentRuleId == null) return;
+  const field = getCheckedRadio('field','timestamp');
+  const op = opSelect.value;
+  const value = Number(thresholdInput.value)||0;
 
-  st.field = getCheckedRadio('field', DEFAULTS.field);
-  st.op = opSelect.value;
-  st.value = Number(thresholdInput.value) || 0;
+  const rule = byId(currentRuleId);
+  const backup = { field: rule.field, op: rule.op, value: rule.value };
+  Object.assign(rule, { field, op, value });
+  renderRules();
 
-  saveToLS();
-  closeEditModal();
+  try {
+    const updated = await RulesAPI.update(currentRuleId, toUpdatePayload({field,op,value}));
+    // если бэк вернёт RuleResponse — обновим по факту
+    if (updated && updated.id!=null) replaceRuleInState(toUI(updated));
+    closeEditModal();
+  } catch (err){
+    console.error(err);
+    Object.assign(rule, backup);
+    renderRules();
+    alert('Не удалось сохранить изменения');
+  }
 }
 
-/* Кнопки модалки редактирования */
 saveBtn.addEventListener('click', saveEditModal);
 cancelBtn.addEventListener('click', closeEditModal);
 editModal.addEventListener('click', (e) => {
@@ -186,44 +220,40 @@ thresholdInput.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') saveEditModal();
 });
 
-/* ===== Создание нового правила ===== */
+/* ========= Добавление ========= */
 function openAddModal() {
-  addNameInput.value = 'Новое правило'; // пусть пользователь сам введёт (или останется пустым)
-
-  setFieldRadios('add_field', 'Timestamp');
+  addNameInput.value = '';
+  addFieldSelect.value = 'timestamp';
   addOpSelect.value = '>';
   addThresholdInput.value = 10;
-
   addModal.classList.add('is-open');
-  addModal.setAttribute('aria-hidden', 'false');
-  setTimeout(() => addNameInput.focus(), 0);
+  addModal.setAttribute('aria-hidden','false');
+  setTimeout(()=> addNameInput.focus(), 0);
 }
 function closeAddModal() {
   addModal.classList.remove('is-open');
-  addModal.setAttribute('aria-hidden', 'true');
-  if (addRuleBtn) addRuleBtn.focus();
+  addModal.setAttribute('aria-hidden','true');
 }
-function saveAddModal() {
-  const idNum = (nextId || (Math.max(0, ...[...RULE_STATE.keys()].map(k => +k || 0)) + 1));
-  const id = String(idNum);
-  const name = (addNameInput.value || `Новое правило`).trim();
-
-  const state = {
-    name,
-    field: getCheckedRadio('add_field', 'Timestamp'),
+async function saveAddModal() {
+  const payload = toCreatePayload({
+    name: (addNameInput.value||'').trim(),
+    field: addFieldSelect.value,
     op: addOpSelect.value,
-    value: Number(addThresholdInput.value) || 0,
+    value: Number(addThresholdInput.value)||0,
     enabled: true
-  };
+  });
 
-  RULE_STATE.set(id, state);
-  nextId = idNum + 1;
-  saveToLS();
-  renderRules();
-  closeAddModal();
+  try {
+    const created = await RulesAPI.create(payload);
+    RULES.push(toUI(created));
+    renderRules();
+    closeAddModal();
+  } catch (err){
+    console.error(err);
+    alert('Не удалось создать правило');
+  }
 }
 
-/* Кнопки модалки добавления */
 if (addRuleBtn) addRuleBtn.addEventListener('click', openAddModal);
 if (addSaveBtn) addSaveBtn.addEventListener('click', saveAddModal);
 if (addCancelBtn) addCancelBtn.addEventListener('click', closeAddModal);
@@ -237,27 +267,15 @@ addThresholdInput.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') saveAddModal();
 });
 
-/* ===== Старт ===== 
-(function init(){
-  loadFromLS();
-
-  // Если пусто — создать 5 базовых правил 1..5
-  if (RULE_STATE.size === 0) {
-    for (let i = 1; i <= 5; i++) {
-      RULE_STATE.set(String(i), {
-        name: `Правило ${i}`,
-        field: DEFAULTS.field,
-        op: DEFAULTS.op,
-        value: DEFAULTS.value,
-        enabled: false
-      });
-    }
-    nextId = 6;
-    saveToLS();
-  } else {
-    const maxId = Math.max(...[...RULE_STATE.keys()].map(k => Number(k) || 0), 5);
-    if (!nextId || nextId <= maxId) nextId = maxId + 1;
+/* ========= Инициализация ========= */
+async function init(){
+  try {
+    const list = await RulesAPI.list();
+    RULES = Array.isArray(list) ? list.map(toUI) : [];
+    renderRules();
+  } catch (err){
+    console.error(err);
+    alert('Не удалось загрузить правила');
   }
-
-  renderRules();
-})(); */
+}
+init();
