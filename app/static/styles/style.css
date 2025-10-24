@@ -1,0 +1,317 @@
+:root{
+  --bg:#f7f3ef;
+  --card:#ffffff;
+  --muted:#ebdfd6;
+  --text:#272523;
+  --subtle:#7c7068;
+  --accent:#e6d6c8;   /* hover/ряды таблицы */
+  --btn:#f0e6dc;
+  --btn-hover:#e8dbcf;
+  --thead-odd: #ede0d3;   /* чуть темнее, тёплый песочный */
+  --thead-even: #f6efe8;  /* чуть светлее */
+  --radius:14px;
+  --rules-fixed-h: 520px;
+}
+
+*{box-sizing:border-box}
+html,body{height:100%}
+body{
+  margin:0;
+  font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, "Noto Sans", "Helvetica Neue", sans-serif;
+  background:var(--bg);
+  color:var(--text);
+  line-height:1.5;
+}
+
+.page{
+  min-height:100%;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  padding:40px;
+  font-size: 20px;
+}
+
+.container{
+  width: min(1440px, 100%);
+  display:grid;
+  grid-template-columns: 3fr 1fr; 
+  gap:25px;
+}
+
+/* Левая колонка — таблица */
+.table-card{
+  background:var(--card);
+  border:1px solid var(--muted);
+  border-radius:var(--radius);
+  box-shadow: 0 6px 20px rgba(0,0,0,.06);
+  overflow:hidden; /* для скругления у таблицы */
+  display:flex;
+  flex-direction:column;
+}
+
+.table-header{
+  padding:18px 22px;
+  border-bottom:1px solid var(--muted);
+  font-weight:600;
+}
+
+.table-wrap{ /* прокрутка на малых экранах, если нужно */
+  overflow:auto;
+}
+
+table{
+  width:100%;
+  border-collapse:collapse;
+  table-layout:fixed; /* равномерные колонки */
+  font-size:15px;
+}
+
+thead th{
+  background:var(--thead-even); 
+  color:var(--subtle);
+  text-align:left;
+  font-weight:600;
+  padding:14px 10px;
+  border-bottom:1px solid var(--muted);
+  text-align: center;
+}
+
+/* Чередование фона заголовков по колонкам */
+thead th:nth-child(odd){  background: var(--thead-odd);  }
+thead th:nth-child(even){ background: var(--thead-even); }
+
+tbody td{
+  padding:14px 16px;
+  border-bottom:1px solid var(--muted);
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+
+tbody tr:hover{background:var(--accent)}
+
+/* Правая колонка — список правил-кнопок, высота = высоте таблицы */
+.rules-card{
+  background:var(--card);
+  border:1px solid var(--muted);
+  border-radius:var(--radius);
+  box-shadow: 0 6px 20px rgba(0,0,0,.06);
+  padding:20px;
+  display:grid;
+  grid-template-rows: auto 1fr; /* заголовок + зона кнопок */
+  max-height: 100%;
+}
+
+.rules-header{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+  margin-bottom:12px;
+}
+
+.add-rule-btn{
+  border:1px solid var(--muted);
+  background:var(--btn);
+  border-radius:10px;
+  padding:8px 12px;
+  cursor:pointer;
+  font-size: 16px;
+}
+.add-rule-btn:hover{ background:var(--btn-hover); }
+
+.rules-title{font-weight:600; margin-bottom:12px; }
+
+.rules-list{
+  display:grid;
+  flex-direction: column;
+  gap:14px;
+  height:100%;
+  overflow: auto;
+  padding-right: 4px;
+}
+
+.rules-list::-webkit-scrollbar{ width: 8px; }
+.rules-list::-webkit-scrollbar-thumb{ background: var(--muted); border-radius: 8px; }
+.rules-list:hover::-webkit-scrollbar-thumb{ background: #d2c7bc; }
+
+.rule-btn{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  width:100%;
+  border:1px solid var(--muted);
+  background:var(--btn);
+  border-radius:10px;
+  padding:14px 16px;
+  cursor:pointer;
+  font-weight:500;
+  transition: background .15s ease, transform .05s ease;
+}
+.rule-btn:hover{background:var(--btn-hover)}
+.rule-btn:active{transform:translateY(1px)}
+.rule-btn:focus{
+  outline:none;
+  background: #e6d6c8;
+}
+
+/* Индикатор состояния правила (чекбокс без логики) */
+.rule-status{
+  --s: 18px;
+  width: var(--s);
+  height: var(--s);
+  border: 1.5px solid var(--subtle);
+  border-radius: 4px;
+  background: var(--card);
+  display: inline-block;
+  position: relative;
+  flex-shrink: 0;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.5);
+  cursor: pointer;                 
+  outline: none;
+}
+.rule-btn:hover .rule-status{ border-color: var(--text); }
+
+.rule-status.is-on{
+  border-color: var(--text);
+}
+.rule-status.is-on::after{
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 1px;
+  width: 6px;
+  height: 10px;
+  border-right: 2px solid var(--text);
+  border-bottom: 2px solid var(--text);
+  transform: rotate(45deg);
+}
+
+.rule-status:focus{
+  box-shadow: 0 0 0 3px rgba(200,185,172,.35);
+  border-color: var(--text);
+}
+
+/* Один элемент списка правил: слева — кнопка открытия, справа — удалить */
+.rule-item{
+  display:flex;
+  gap:8px;
+  align-items:stretch;
+}
+
+/* ваша существующая .rule-btn остаётся как есть */
+.rule-item .rule-btn{
+  flex:1; /* занимает всё доступное место слева */
+}
+
+/* кнопка удаления */
+.rule-delete{
+  border:1px solid var(--muted);
+  background:var(--btn);
+  border-radius:10px;
+  padding:0 12px;
+  cursor:pointer;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  white-space:nowrap;
+}
+.rule-delete:hover{ background:var(--btn-hover); }
+
+/* компактная версия с крестиком (если захотите иконку) */
+.rule-delete::before{
+  content:"Удалить";
+  /* для иконки вместо текста:
+     content:"✕"; font-size:18px; line-height:1; */
+}
+
+
+
+/* Использует ваши CSS-переменные из :root */
+.modal{ position:fixed; inset:0; display:none; z-index:1000; }
+.modal.is-open{ display:block; }
+.modal__backdrop{ position:absolute; inset:0; background:rgba(0,0,0,.35); }
+
+.modal__dialog{
+  position:relative;
+  margin:10vh auto 0;
+  max-width:720px;
+  background:var(--card);
+  border:1px solid var(--muted);
+  border-radius:var(--radius);
+  padding:25px;
+  box-shadow:0 20px 60px rgba(0,0,0,.2);
+  font-size: 25px;
+}
+
+.modal__row{ margin-top:12px; }
+.modal__label{ display:block; margin-bottom:8px; font-weight:600; }
+
+.options-grid{
+  display:grid;
+  grid-template-columns:repeat(2, minmax(0,1fr));
+  gap:10px;
+  margin-top:8px;
+}
+
+.option{
+  display:flex;
+  align-items:center;
+  gap:8px;
+  border:1px solid var(--muted);
+  background:var(--btn);
+  border-radius:10px;
+  padding:10px 12px;
+  cursor:pointer;
+  user-select:none;
+}
+.option:hover{ background:var(--btn-hover); }
+.option input{ accent-color: #8f7f72; } /* тёплый акцент под песочную тему */
+
+.modal__select,
+.modal__input{
+  width:100%;
+  padding:10px 12px;
+  border:1px solid var(--muted);
+  border-radius:10px;
+  outline:none;
+  font-size: 25px;
+}
+.modal__select:focus,
+.modal__input:focus{
+  border-color:#c8b9ac;
+  box-shadow:0 0 0 3px rgba(200,185,172,.3);
+}
+
+.modal__actions{
+  display:flex;
+  gap:12px;
+  justify-content:flex-end;
+  margin-top:16px;
+}
+
+.btn{
+  border:1px solid var(--muted);
+  background:var(--btn);
+  border-radius:10px;
+  padding:10px 14px;
+  cursor:pointer;
+}
+.btn:hover{ background:var(--btn-hover); }
+.btn-primary{ font-weight:600; }
+
+/* Небольшая адаптивность */
+@media (max-width: 480px){
+  .modal__dialog{ margin:6vh 12px 0; }
+  .options-grid{ grid-template-columns:1fr; }
+}
+
+
+/* Адаптивность */
+@media (max-width: 980px){
+  .container{grid-template-columns:1fr;}
+  .rules-card{height:auto}
+  .rules-list{max-height: 60vh;}
+}
+

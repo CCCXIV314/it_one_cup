@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Главная</title>
+    <link rel="stylesheet" href="./styles/style.css">
+  </head>
+  <body>
+    <main class="page">
+      <section class="container">
+        <article class="table-card" aria-labelledby="table-title">
+          <div class="table-header" id="table-title">Транзакции</div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Transaction_id</th>
+                  <th>Timestamp</th>
+                  <th>Sender_account</th>
+                  <th>Receiver_account</th>
+                  <th>Amount</th>
+                  <th>Transaction_type</th>
+                  <th>Is_fraud</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>  
+              </tbody>
+            </table>
+          </div>
+        </article>
+
+        <aside class="rules-card" aria-labelledby="rules-title">
+          <div class="rules-header">
+            <div class="rules-title" id="rules-title">Правила</div>
+            <button class="add-rule-btn" id="add-rule-btn" type="button">Добавить правило</button>
+          </div>
+          
+          <div class="rules-list"></div>
+
+        </aside>
+      </section>
+      
+    </main>
+    <!-- Modal: Конфигурация правила -->
+    <div class="modal" id="rule-config-modal" aria-hidden="true">
+      <div class="modal__backdrop" data-close></div>
+      <div class="modal__dialog" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+        <h2 id="modal-title">Настройка правила</h2>
+
+        <div class="modal__row">
+          <label class="modal__label">Поле (выберите одно)</label>
+          <div class="options-grid" id="field-group">
+            <label class="option"><input type="radio" name="field" value="Timestamp"> <span>Timestamp</span></label>
+            <label class="option"><input type="radio" name="field" value="Sender_account"> <span>Sender_account</span></label>
+            <label class="option"><input type="radio" name="field" value="Receiver_account"> <span>Receiver_account</span></label>
+            <label class="option"><input type="radio" name="field" value="Amount"> <span>Amount</span></label>
+            <label class="option"><input type="radio" name="field" value="Transaction_type"> <span>Transaction_type</span></label>
+            <label class="option"><input type="radio" name="field" value="Is_fraud"> <span>Is_fraud</span></label>
+          </div>
+        </div>
+
+        <div class="modal__row">
+          <label class="modal__label" for="op-select">Операция</label>
+          <select id="op-select" class="modal__select" aria-label="Операция">
+            <option value=">">&gt;</option>
+            <option value=">=">&gt;=</option>
+            <option value="<">&lt;</option>
+            <option value="<=">&lt;=</option>
+            <option value="==">==</option>
+            <option value="!=">!=</option>
+          </select>
+        </div>
+
+        <div class="modal__row">
+          <label class="modal__label" for="threshold-input">Значение порога</label>
+          <input type="number" id="threshold-input" class="modal__input" value="10" />
+        </div>
+
+        <div class="modal__actions">
+          <button type="button" class="btn" id="cancel-btn">Отмена</button>
+          <button type="button" class="btn btn-primary" id="save-btn">Сохранить</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal: Создание нового правила -->
+<div class="modal" id="add-rule-modal" aria-hidden="true">
+  <div class="modal__backdrop" data-close></div>
+  <div class="modal__dialog" role="dialog" aria-modal="true" aria-labelledby="add-modal-title">
+    <h2 id="add-modal-title">Новое правило</h2>
+
+    <div class="modal__row">
+      <label class="modal__label" for="rule-name-input">Название правила</label>
+      <input type="text" id="rule-name-input" class="modal__input" placeholder="Например: Лимит по сумме" />
+    </div>
+
+    <div class="modal__row">
+      <label class="modal__label">Поле (выберите одно)</label>
+      <div class="options-grid">
+        <label class="option"><input type="radio" name="add_field" value="Timestamp" checked> <span>Timestamp</span></label>
+        <label class="option"><input type="radio" name="add_field" value="Sender_account"> <span>Sender_account</span></label>
+        <label class="option"><input type="radio" name="add_field" value="Receiver_account"> <span>Receiver_account</span></label>
+        <label class="option"><input type="radio" name="add_field" value="Amount"> <span>Amount</span></label>
+        <label class="option"><input type="radio" name="add_field" value="Transaction_type"> <span>Transaction_type</span></label>
+        <label class="option"><input type="radio" name="add_field" value="Is_fraud"> <span>Is_fraud</span></label>
+      </div>
+    </div>
+
+    <div class="modal__row">
+      <label class="modal__label" for="add-op-select">Операция</label>
+      <select id="add-op-select" class="modal__select" aria-label="Операция">
+        <option value=">">&gt;</option>
+        <option value=">=">&gt;=</option>
+        <option value="<">&lt;</option>
+        <option value="<=">&lt;=</option>
+        <option value="==">==</option>
+        <option value="!=">!=</option>
+      </select>
+    </div>
+
+    <div class="modal__row">
+      <label class="modal__label" for="add-threshold-input">Значение порога</label>
+      <input type="number" id="add-threshold-input" class="modal__input" value="10" />
+    </div>
+
+    <div class="modal__actions">
+      <button type="button" class="btn" id="add-cancel-btn">Отмена</button>
+      <button type="button" class="btn btn-primary" id="add-save-btn">Создать</button>
+    </div>
+  </div>
+</div>
+
+
+    <script src="./scripts/rule-modal.js" defer></script>
+
+  </body>
+</html>
