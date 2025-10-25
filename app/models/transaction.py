@@ -13,4 +13,5 @@ class Transaction(Base):
     updated_at = Column(DateTime(timezone=True))
     processing_started_at = Column(DateTime(timezone=True))
     processed_at = Column(DateTime(timezone=True))
+    reviewed_at = Column(DateTime(timezone=True))
     result = Column(JSON)

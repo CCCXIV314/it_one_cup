@@ -92,6 +92,13 @@ class StreamWorker:
                     pass
 
                 # Apply rules
+                # Перед обработкой помечаем транзакцию как processing
+                try:
+                    await update_status(session, tx_id, "processing")
+                except Exception as e:
+                    logger.warning("Failed to mark processing", extra={"tx_id": tx_id, "error": str(e)})
+
+                # Применяем правила
                 result = await self.rules.apply(tx, session=session)
                 # Persist
                 await upsert_transaction_result(session, tx, result)

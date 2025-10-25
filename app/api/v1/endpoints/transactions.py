@@ -4,9 +4,11 @@ from typing import List, Optional
 from datetime import datetime
 from ....services.ingestion import ingest_transaction
 from ....schemas.transaction import TransactionCreate, TransactionResponse, TransactionBatch, IncomingTransaction
-from ....crud.transaction import get_transaction, get_transactions
+from ....crud.transaction import get_transaction, get_transactions, mark_reviewed, get_status_stats
 from ....core.database import get_db
 from ....utils.logger import logger
+from ....services.loki_client import LokiClient
+from ....core.config import settings
 
 router = APIRouter()
 
@@ -59,18 +61,70 @@ async def create_transactions(batch: TransactionBatch, db: AsyncSession = Depend
     
     return responses
 
+@router.get("/stats")
+async def transactions_stats(db: AsyncSession = Depends(get_db)):
+    """Aggregated statistics by status and reviewed flag."""
+    return await get_status_stats(db)
+
 @router.get("/{tx_id}")
 async def read_transaction(tx_id: str, db: AsyncSession = Depends(get_db)):
     """
-    Получить информацию о конкретной транзакции по её id
+    Получить информацию о конкретной транзакции по её id,
+    а также структурированные логи (из Loki), отфильтрованные по correlation_id/tx_id.
     """
     tx = await get_transaction(db, tx_id)
     if not tx:
-        raise HTTPException(
-            status_code=404,
-            detail=f"Transaction {tx_id} not found"
-        )
-    return tx
+        raise HTTPException(status_code=404, detail=f"Transaction {tx_id} not found")
+
+    # mark as reviewed (user viewed details)
+    try:
+        await mark_reviewed(db, tx_id)
+        # refetch to reflect reviewed_at in response
+        tx = await get_transaction(db, tx_id)
+    except Exception as e:
+        logger.warning("Failed to mark reviewed", extra={"tx_id": tx_id, "error": str(e)})
+
+    # Формируем LogQL-запрос: ищем по correlation_id если есть, иначе по tx_id
+    loki = LokiClient()
+    logs = []
+    try:
+        # Базовый селектор по job (см. promtail-config.yaml)
+        selector = '{job="app"}'
+        # Пайплайн парсер JSON и фильтр по полям
+        if getattr(tx, "correlation_id", None):
+            query = f"{selector} | json | correlation_id=\"{tx.correlation_id}\""
+        else:
+            query = f"{selector} | json | tx_id=\"{tx_id}\""
+
+        # Опционально ограничим окно по времени: от created_at - 1 час до сейчас
+        start_ms = None
+        try:
+            if getattr(tx, "created_at", None):
+                start_ms = int(tx.created_at.timestamp() * 1000) - 3600 * 1000
+        except Exception:
+            start_ms = None
+
+        resp = await loki.query_range(query=query, start=start_ms, limit=settings.LOGS_DEFAULT_LIMIT)
+        logs = resp.get("logs", [])
+    except Exception as e:
+        # Не валим эндпоинт, просто возвращаем транзакцию без логов
+        logger.warning("Failed to fetch logs from Loki", extra={"tx_id": tx_id, "error": str(e)})
+        logs = []
+
+    # Возвращаем объединённую структуру
+    return {
+        "transaction": {
+            "tx_id": tx.tx_id,
+            "correlation_id": tx.correlation_id,
+            "status": tx.status,
+            "payload": tx.payload,
+            "created_at": getattr(tx, "created_at", None),
+            "updated_at": getattr(tx, "updated_at", None),
+            "processed_at": getattr(tx, "processed_at", None),
+            "result": getattr(tx, "result", None),
+        },
+        "logs": logs
+    }
 
 @router.get("/")
 async def list_transactions(

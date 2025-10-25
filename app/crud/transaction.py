@@ -1,6 +1,6 @@
 from typing import Optional, List, Dict, Any
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, update
+from sqlalchemy import select, update, func, case
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from datetime import datetime
 import json
@@ -48,11 +48,14 @@ async def create_transaction(session: AsyncSession, tx: TransactionCreate, corre
     return res.scalars().first()
 
 async def update_status(session: AsyncSession, tx_id: str, status: str, result: Optional[Dict[str, Any]] = None):
-    values = {"status": status, "updated_at": datetime.utcnow()}
+    now = datetime.utcnow()
+    values = {"status": status, "updated_at": now}
     if result is not None:
         values["result"] = result
     if status == "done":
-        values["processed_at"] = datetime.utcnow()
+        values["processed_at"] = now
+    if status == "processing":
+        values["processing_started_at"] = now
     stmt = update(Transaction).where(Transaction.tx_id == tx_id).values(**values)
     await session.execute(stmt)
     await session.commit()
@@ -94,3 +97,32 @@ async def upsert_transaction_result(session: AsyncSession, tx_payload: Dict[str,
     q = select(Transaction).where(Transaction.tx_id == tx_id)
     res = await session.execute(q)
     return res.scalars().first()
+
+async def mark_reviewed(session: AsyncSession, tx_id: str):
+    """Set reviewed_at (and updated_at) to now for a transaction."""
+    stmt = update(Transaction).where(Transaction.tx_id == tx_id).values(
+        reviewed_at=datetime.utcnow(),
+        updated_at=datetime.utcnow(),
+    )
+    await session.execute(stmt)
+    await session.commit()
+
+async def get_status_stats(session: AsyncSession) -> Dict[str, Any]:
+    """Return aggregated counts by status and reviewed flag."""
+    q = select(
+        func.sum(case((Transaction.status == "processing", 1), else_=0)).label("processing"),
+        func.sum(case((Transaction.status == "done", 1), else_=0)).label("done"),
+        func.sum(case((Transaction.status == "alerted", 1), else_=0)).label("alerted"),
+        func.sum(case((Transaction.reviewed_at.is_not(None), 1), else_=0)).label("reviewed"),
+        func.count().label("total"),
+    )
+    res = await session.execute(q)
+    row = res.one()
+    # SQLAlchemy Row supports mapping access; ensure ints
+    return {
+        "processing": int(row.processing or 0),
+        "done": int(row.done or 0),
+        "alerted": int(row.alerted or 0),
+        "reviewed": int(row.reviewed or 0),
+        "total": int(row.total or 0),
+    }

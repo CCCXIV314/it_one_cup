@@ -95,6 +95,13 @@ async def on_startup():
             except Exception as e:
                 logger.exception("Failed ensuring transactions updated_at column: %s", e)
 
+            # Ensure transactions table has reviewed_at column (idempotent)
+            try:
+                await conn.execute(text("ALTER TABLE transactions_table ADD COLUMN IF NOT EXISTS reviewed_at TIMESTAMPTZ"))
+                logger.info("Transactions table ensured reviewed_at column")
+            except Exception as e:
+                logger.exception("Failed ensuring transactions reviewed_at column: %s", e)
+
     # Telegram bot disabled
     # asyncio.create_task(run_bot())
     # logger.info("Telegram bot started")
