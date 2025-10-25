@@ -472,4 +472,3 @@ txBody?.addEventListener('click', (e) => {
     closeModal();
   });
 })();
-
