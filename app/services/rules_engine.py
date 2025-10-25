@@ -157,15 +157,28 @@ class RulesEngine:
     async def _execute_rule(self, rule: Dict[str, Any], tx_data: Dict[str, Any], session: AsyncSession) -> Optional[str]:
         rtype = rule.get("type")
         cfg = rule.get("config", {}) or {}
+        # Нормализуем config: если пришла строка JSON, распарсим; поддержим синонимы ключей
+        if isinstance(cfg, str):
+            try:
+                cfg = json.loads(cfg)
+            except Exception:
+                cfg = {}
 
         if rtype == "threshold":
-            # config: {"field": "amount", "operator": ">", "threshold": 100000}
+            # Поддерживаем оба варианта схемы:
+            # {"field": "amount", "operator": ">", "threshold": 2000}
+            # {"field": "amount", "op": ">", "value": 2000}
             field = cfg.get("field")
-            op = cfg.get("operator")
-            threshold = cfg.get("threshold")
+            op = cfg.get("operator") or cfg.get("op")
+            threshold = cfg.get("threshold") or cfg.get("value")
             value = tx_data.get(field, 0)
             if value is None:
                 value = 0
+            # Приведём к числу, если возможно
+            try:
+                threshold = float(threshold) if threshold is not None else None
+            except Exception:
+                threshold = None
             if self._compare(value, op, threshold):
                 return f"{field} {op} {threshold}"
 
