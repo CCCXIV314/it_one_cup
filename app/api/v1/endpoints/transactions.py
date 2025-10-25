@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
-from typing import List, Optional
+from typing import List, Optional, Dict, Any
 from datetime import datetime
 from ....services.ingestion import ingest_transaction
 from ....schemas.transaction import TransactionCreate, TransactionResponse, TransactionBatch, IncomingTransaction
@@ -86,7 +86,7 @@ async def read_transaction(tx_id: str, db: AsyncSession = Depends(get_db)):
 
     # Формируем LogQL-запрос: ищем по correlation_id если есть, иначе по tx_id
     loki = LokiClient()
-    logs = []
+    logs: List[Dict[str, Any]] = []
     try:
         # Базовый селектор по job (см. promtail-config.yaml)
         selector = '{job="app"}'
@@ -105,7 +105,36 @@ async def read_transaction(tx_id: str, db: AsyncSession = Depends(get_db)):
             start_ms = None
 
         resp = await loki.query_range(query=query, start=start_ms, limit=settings.LOGS_DEFAULT_LIMIT)
-        logs = resp.get("logs", [])
+        raw_logs: List[Dict[str, Any]] = resp.get("logs", [])
+
+        # Нормализация timestamp и дедупликация дубликатов из разных источников (stdout + file)
+        def _normalize_ts(entry: Dict[str, Any]) -> int:
+            js = entry.get("json") or {}
+            js_ts = js.get("timestamp")
+            if isinstance(js_ts, (int, float)):
+                try:
+                    return int(js_ts * 1000)
+                except Exception:
+                    pass
+            ts_val = entry.get("ts")
+            try:
+                return int(ts_val)
+            except Exception:
+                return 0
+
+        seen = set()
+        deduped: List[Dict[str, Any]] = []
+        for e in raw_logs:
+            # Ключ дубликата — строка сообщения; при желании можно расширить до (msg, lineno)
+            key = e.get("msg") or repr(e.get("json"))
+            if key in seen:
+                continue
+            seen.add(key)
+            e["ts"] = _normalize_ts(e)
+            deduped.append(e)
+
+        deduped.sort(key=lambda x: x.get("ts", 0))
+        logs = deduped
     except Exception as e:
         # Не валим эндпоинт, просто возвращаем транзакцию без логов
         logger.warning("Failed to fetch logs from Loki", extra={"tx_id": tx_id, "error": str(e)})
