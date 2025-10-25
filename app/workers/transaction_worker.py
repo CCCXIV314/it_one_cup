@@ -104,45 +104,83 @@ class StreamWorker:
                 await upsert_transaction_result(session, tx, result)
 
                 if result.get("alert"):
-                    # Создаем уведомление для алерта
+                    # Создаем богатое уведомление через новую систему
                     try:
-                        from app.schemas.notification import NotificationCreate
+                        from app.schemas.notification import AlertContext
+                        from app.services.notification_service import NotificationService
                         
-                        alert_message = (
-                            f"⚠️ Подозрительная транзакция!\n\n"
-                            f"ID: {tx_id}\n"
-                            f"От: {tx.get('sender_account')}\n"
-                            f"Кому: {tx.get('receiver_account')}\n"
-                            f"Сумма: {tx.get('amount')}\n"
-                            f"Тип: {tx.get('transaction_type')}\n"
-                            f"\nПричины:\n" + 
-                            "\n".join([f"- {a.get('reason')}" for a in result.get('alerts', [])])
-                        )
+                        # Извлекаем информацию о сработавших правилах
+                        triggered_rules = []
+                        if "alerts" in result:
+                            triggered_rules = [alert.get("rule", "unknown") for alert in result["alerts"]]
                         
-                        notif_schema = NotificationCreate(
+                        # Определяем level критичности на основе суммы
+                        amount = float(tx.get("amount", 0))
+                        if amount >= 10000:
+                            criticality = "critical"
+                        elif amount >= 5000:
+                            criticality = "high"
+                        elif amount >= 1000:
+                            criticality = "medium"
+                        else:
+                            criticality = "low"
+                        
+                        # Создаем URL к деталям транзакции
+                        transaction_url = f"http://localhost:8000/api/v1/transactions/{tx_id}"
+                        
+                        # Создаем контекст алерта
+                        from datetime import datetime
+                        
+                        # Парсим timestamp
+                        timestamp_str = result.get("processed_at") or tx.get("timestamp") or datetime.utcnow().isoformat()
+                        if isinstance(timestamp_str, str):
+                            try:
+                                timestamp = datetime.fromisoformat(timestamp_str.replace('Z', '+00:00'))
+                            except:
+                                timestamp = datetime.utcnow()
+                        else:
+                            timestamp = timestamp_str or datetime.utcnow()
+                        
+                        alert_context = AlertContext(
                             tx_id=tx_id,
-                            channel="telegram",  # Используем Telegram
-                            target="5151626760",  # ID чата из not_bot.py
-                            payload={
-                                "message": alert_message,
-                                "tx_id": tx_id,
-                                "correlation_id": correlation_id,
-                                "transaction": tx,
-                                "result": result
-                            }
+                            account=tx.get("from_account", "Unknown"),
+                            amount=amount,
+                            timestamp=timestamp,
+                            triggered_rules=triggered_rules,
+                            ml_probability=result.get("confidence_score", 0.85),  # Симуляция ML вероятности
+                            transaction_url=transaction_url,
+                            criticality_level=criticality
                         )
-                        await create_notification(session, notif_schema)
+                        
+                        # Создаем сервис уведомлений
+                        notification_service = NotificationService()
+                        
+                        # Отправляем уведомления в Telegram (можно настроить список chat_ids)
+                        telegram_chat_ids = ["5151626760"]  # Тестовый chat_id
+                        
+                        # Webhook URL для внешних уведомлений (опционально)
+                        webhook_url = getattr(settings, "WEBHOOK_ALERT_URL", None)
+                        
+                        notification_ids = await notification_service.create_fraud_alert(
+                            db=session,
+                            alert_context=alert_context,
+                            webhook_url=webhook_url,
+                            telegram_chat_ids=telegram_chat_ids
+                        )
+                        
                         logger.info(
-                            "Created notification", 
+                            "Created fraud alert notifications", 
                             extra={
                                 "tx_id": tx_id, 
                                 "correlation_id": correlation_id,
-                                "channel": "telegram"
+                                "notification_ids": notification_ids,
+                                "criticality": criticality,
+                                "triggered_rules": triggered_rules
                             }
                         )
                     except Exception as e:
                         logger.error(
-                            "Failed to create notification", 
+                            "Failed to create fraud alert", 
                             extra={
                                 "tx_id": tx.get('id'),
                                 "correlation_id": tx.get('correlation_id'),

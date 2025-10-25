@@ -22,6 +22,9 @@ class Settings(BaseSettings):
     SSE_POLL_INTERVAL_MS: int
 
     WEB_HOOK_URL: Optional[str] = None
+    WEBHOOK_ALERT_URL: Optional[str] = None
+    NOTIF_MAX_ATTEMPTS: int = 5
+    NOTIF_RETRY_DELAY: int = 60
 
     class Config:
         env_file = ".env"

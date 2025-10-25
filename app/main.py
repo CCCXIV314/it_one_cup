@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from prometheus_client import generate_latest, CONTENT_TYPE_LATEST
 from sqlalchemy import text
 
-from app.api.v1.endpoints import transactions as tx_router_pkg, rules as rules_router_pkg, admin as admin_router_pkg
+from app.api.v1.endpoints import transactions as tx_router_pkg, rules as rules_router_pkg, admin as admin_router_pkg, webhooks as webhooks_router_pkg
 from app.api import logs, metrics, stream, export
 from app.core.database import AsyncSessionLocal, engine, Base
 from app.utils.metrics_middleware import metrics_middleware  # your middleware
@@ -18,8 +18,8 @@ from app.utils.logger import logger
 # workers
 from app.workers.transaction_worker import start_transaction_worker
 from app.workers.notification_worker import start_notification_worker
-# Telegram bot is disabled for now
-# from app.services.telegram_bot import run_bot
+# Telegram bot
+from app.services.telegram_bot import start_telegram_bot
 
 # logger = logging.getLogger(__name__)
 
@@ -41,6 +41,7 @@ app.middleware("http")(metrics_middleware)
 app.include_router(tx_router_pkg.router, prefix="/api/v1/transactions", tags=["transactions"])
 app.include_router(rules_router_pkg.router, prefix="/api/v1/rules", tags=["rules"])
 app.include_router(admin_router_pkg.router, prefix="/api/v1/admin", tags=["admin"])
+app.include_router(webhooks_router_pkg.router, prefix="/api/v1/webhooks", tags=["webhooks"])
 
 app.include_router(logs.router)
 app.include_router(metrics.router)
@@ -132,6 +133,9 @@ async def on_startup():
     # используем create_task чтобы не блокировать startup
     asyncio.create_task(start_transaction_worker(rules_engine))
     asyncio.create_task(start_notification_worker())
+    
+    # 7) стартуем Telegram бота
+    asyncio.create_task(start_telegram_bot())
 
 @app.on_event("shutdown")
 async def on_shutdown():
