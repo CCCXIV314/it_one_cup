@@ -79,9 +79,7 @@ function toUI(ruleResp){
 function toCreatePayload({name, field, op, value, enabled}){
   return { name: name ?? '', type: 'threshold', config: { field, op, value }, enabled: !!enabled };
 }
-function toUpdatePayload({field, op, value}){
-  return { config: { field, op, value } };
-}
+function toUpdatePayload({field, op, value}){ return { config: { field, op, value } }; }
 
 /* ========= Рендер правил ========= */
 function ruleItemHTML(rule) {
@@ -250,13 +248,12 @@ function fmtAmount(v) {
 }
 function safe(v){ return v == null ? '' : String(v); }
 
-// вытягиваем массив из разных форматов ответа
+// массив из разных форматов
 function extractTxArray(raw){
   if (Array.isArray(raw)) return raw;
   if (raw && Array.isArray(raw.items)) return raw.items;
   if (raw && Array.isArray(raw.data)) return raw.data;
   if (raw && Array.isArray(raw.transactions)) return raw.transactions;
-  // иногда могут вернуть объект-словарь id->tx
   if (raw && typeof raw === 'object') {
     const vals = Object.values(raw);
     const firstArr = vals.find(v => Array.isArray(v));
@@ -265,7 +262,8 @@ function extractTxArray(raw){
   return [];
 }
 
-/** Нормализуем объект транзакции к колонкам таблицы */
+// Нормализация под столбцы таблицы.
+// В ПОСЛЕДНЮЮ КОЛОНКУ кладём status (вместо is_fraud).
 function normalizeTx(raw) {
   const t = raw?.transaction ? raw.transaction : raw;
   const payload = t?.payload || {};
@@ -288,9 +286,9 @@ function normalizeTx(raw) {
   const transaction_type =
     payload.transaction_type ?? payload.type ?? t?.type ?? '';
 
-  const is_fraud =
-    (result && typeof result.is_fraud !== 'undefined') ? result.is_fraud
-      : (typeof payload.is_fraud !== 'undefined' ? payload.is_fraud : (t?.is_fraud ?? ''));
+  // вот тут берём статус
+  const status =
+    t?.status ?? raw?.status ?? (typeof result.alert !== 'undefined' ? (result.alert ? 'alert' : 'done') : '');
 
   return {
     transaction_id,
@@ -299,21 +297,19 @@ function normalizeTx(raw) {
     receiver_account,
     amount,
     transaction_type,
-    is_fraud
+    status   // вместо is_fraud
   };
 }
 
 function txRowHTML(tx, rawFallback) {
-  // если все ключевые поля пустые — покажем компактный JSON сырца в первой ячейке
   const allEmpty =
     !tx.transaction_id && !tx.timestamp && !tx.sender_account &&
-    !tx.receiver_account && !tx.amount && !tx.transaction_type && (tx.is_fraud === '' || typeof tx.is_fraud === 'undefined');
+    !tx.receiver_account && !tx.amount && !tx.transaction_type && !tx.status;
 
   if (allEmpty) {
-    const brief = JSON.stringify(rawFallback).slice(0, 140) + (JSON.stringify(rawFallback).length > 140 ? '…' : '');
-    return `<tr>
-      <td colspan="7" style="color: var(--subtle); text-align:left;">${brief}</td>
-    </tr>`;
+    const s = JSON.stringify(rawFallback);
+    const brief = s.length > 140 ? s.slice(0, 140) + '…' : s;
+    return `<tr><td colspan="7" style="color: var(--subtle); text-align:left;">${brief}</td></tr>`;
   }
 
   return `<tr>
@@ -323,7 +319,7 @@ function txRowHTML(tx, rawFallback) {
     <td>${safe(tx.receiver_account)}</td>
     <td>${fmtAmount(tx.amount)}</td>
     <td>${safe(tx.transaction_type)}</td>
-    <td>${safe(tx.is_fraud)}</td>
+    <td>${safe(tx.status)}</td>   <!-- здесь теперь статус -->
   </tr>`;
 }
 
