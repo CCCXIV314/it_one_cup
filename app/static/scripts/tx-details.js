@@ -2,6 +2,7 @@
 
 const API_BASE = '/api/v1';
 
+/* ===== utils ===== */
 function qs(name){
   const m = new URLSearchParams(window.location.search);
   return m.get(name);
@@ -36,6 +37,12 @@ function fmtDate(x){
   return String(x);
 }
 
+function asString(v){
+  if (v == null) return '';
+  if (typeof v === 'string') return v;
+  try { return JSON.stringify(v); } catch { return String(v); }
+}
+
 async function fetchTx(txId){
   const res = await fetch(`${API_BASE}/transactions/${encodeURIComponent(txId)}`);
   if (!res.ok){
@@ -45,6 +52,7 @@ async function fetchTx(txId){
   return res.json();
 }
 
+/* ===== small UI helpers ===== */
 function card(title, contentEl){
   return el('article', { class: 'table-card', style: 'padding:18px; gap:8px; display:flex; flex-direction:column;' },
     el('div', { class:'table-header' }, title),
@@ -59,11 +67,37 @@ function row(label, value){
   );
 }
 
-/* ===== Карточка 1: сами поля транзакции + ДОБАВЛЕНО result ===== */
+function kvRowsFromObject(obj){
+  const wrap = el('div');
+  if (!obj || typeof obj !== 'object') {
+    wrap.append(row('value', asString(obj)));
+    return wrap;
+  }
+  const keys = Object.keys(obj).sort();
+  if (keys.length === 0) {
+    wrap.append(row('—', ''));
+    return wrap;
+  }
+  keys.forEach(k=>{
+    wrap.append(row(k, asString(obj[k])));
+  });
+  return wrap;
+}
+
+function subSection(title, obj){
+  const box = el('div', { style:'border:1px dashed var(--muted); border-radius:10px; padding:10px; margin-top:8px;' });
+  box.append(
+    el('div', { style:'font-weight:600; color:var(--subtle); margin-bottom:6px;' }, title),
+    kvRowsFromObject(obj)
+  );
+  return box;
+}
+
+/* ===== Карточка 1: транзакция + result ===== */
 function buildMetaCard(t){
   const box = el('div');
 
-  // верх — meta по транзакции
+  // meta по транзакции
   box.append(
     row('Tx ID', t.tx_id),
     row('Correlation ID', t.correlation_id),
@@ -73,7 +107,7 @@ function buildMetaCard(t){
     row('Processed at', fmtDate(t.processed_at)),
   );
 
-  // середина — payload
+  // payload
   const p = t.payload || {};
   box.append(
     row('Amount', p.amount),
@@ -88,7 +122,7 @@ function buildMetaCard(t){
     row('Timestamp', fmtDate(p.timestamp))
   );
 
-  // низ — ДОБАВЛЕН result (alerts / score / alert)
+  // result (ДОБАВЛЕНО)
   const r = t.result || {};
   const alerts = Array.isArray(r.alerts) ? r.alerts.join(', ') : (r.alerts ?? '');
   const score  = (r.score ?? '') === '' ? '' : String(r.score);
@@ -103,41 +137,44 @@ function buildMetaCard(t){
   return card('Транзакция', box);
 }
 
-/* ===== Карточка 2: логи ===== */
+/* ===== Карточка 2: логи (всё, что приходит) ===== */
 function buildLogsCard(logs){
   const wrap = el('div');
   if (!Array.isArray(logs) || logs.length===0){
     wrap.append(row('Логи', 'Нет записей'));
     return card('Логи обработки', wrap);
   }
-  logs.forEach((entry)=>{
-    // формат из Loki: entry.ts, entry.msg, entry.json, entry.labels
-    const lab = entry.labels || {};
-    const jsn = entry.json || {};
-    const msg = lab.message || jsn.message || entry.msg || '';
-    const lvl = lab.level || jsn.level || '';
-    const mod = lab.module || jsn.module || '';
-    const fn  = lab.function || jsn.function || '';
-    const ln  = lab.lineno || jsn.lineno || '';
-    const file= lab.filename || jsn.pathname || '';
-    const tsRaw = lab.timestamp || jsn.timestamp || entry.ts;
-    const time = fmtDate(tsRaw);
 
-    const item = el('div', { style:'padding:10px 0; border-bottom:1px dashed var(--muted);' },
-      el('div', { style:'display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap;' },
-        el('strong', {}, msg),
-        el('span', { style:'color:var(--subtle);' }, time)
-      ),
-      el('div', { style:'margin-top:6px; color:var(--subtle); font-size:14px;' },
-        [lvl && `level=${lvl}`, mod && `module=${mod}`, fn && `func=${fn}`, ln && `line=${ln}`].filter(Boolean).join(' · ')
-      ),
-      file ? el('div', { style:'margin-top:4px; font-size:13px; color:var(--subtle);' }, file) : el('span')
+  logs.forEach((entry, idx)=>{
+    // верхняя «шапка» записи
+    const top = el('div', { style:'padding:10px 0; border-bottom:1px dashed var(--muted);' });
+
+    // БАЗОВЫЕ поля entry
+    const tsIso = fmtDate(entry.ts);
+    const tsRaw = entry.ts ?? '';
+    const msgRaw = entry.msg ?? '';
+
+    top.append(
+      row('ts (ISO)', tsIso),
+      row('ts (raw)', tsRaw),
+      row('msg (raw)', msgRaw)
     );
-    wrap.append(item);
+
+    // JSON-поле из Loki (всё как есть, ключи отсортированы)
+    const jsn = entry.json || {};
+    top.append(subSection('json', jsn));
+
+    // LABELS из Loki (всё как есть, ключи отсортированы)
+    const labels = entry.labels || {};
+    top.append(subSection('labels', labels));
+
+    wrap.append(top);
   });
+
   return card('Логи обработки', wrap);
 }
 
+/* ===== bootstrap ===== */
 function ensureRoot(){
   let root = document.getElementById('tx-root');
   if (!root){
