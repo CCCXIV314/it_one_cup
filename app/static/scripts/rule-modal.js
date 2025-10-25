@@ -8,7 +8,7 @@ const rulesList = document.querySelector('.rules-list');
 
 /* Редактирование существующего правила */
 const editModal = document.getElementById('rule-config-modal');
-const editFieldSelect = document.getElementById('edit-field-select'); // важно: уникальный id в HTML
+const editFieldSelect = document.getElementById('edit-field-select');
 const opSelect = document.getElementById('op-select');
 const thresholdInput = document.getElementById('threshold-input');
 const cancelBtn = document.getElementById('cancel-btn');
@@ -25,7 +25,6 @@ const addCancelBtn = document.getElementById('add-cancel-btn');
 const addSaveBtn = document.getElementById('add-save-btn');
 
 /* ========= Состояние ========= */
-// UI-правило: { id, name, enabled, field, op, value }
 let RULES = [];
 let currentRuleId = null;
 
@@ -66,31 +65,25 @@ const RulesAPI = {
 };
 
 /* ========= Трансформация RuleResponse <-> UI ========= */
-// Ожидаем RuleResponse: { id, name, enabled, type, config:{field,op,value} }
 function toUI(ruleResp){
   const cfg = ruleResp?.config || {};
   return {
     id: ruleResp.id,
     name: ruleResp.name ?? '',
-    enabled: ruleResp.enabled ?? true,   // по умолчанию включено
+    enabled: ruleResp.enabled ?? true,
     field: cfg.field ?? 'timestamp',
     op: cfg.op ?? '>',
     value: Number(cfg.value ?? 10)
   };
 }
 function toCreatePayload({name, field, op, value, enabled}){
-  return {
-    name: name ?? '',
-    type: 'threshold',
-    config: { field, op, value },
-    enabled: !!enabled
-  };
+  return { name: name ?? '', type: 'threshold', config: { field, op, value }, enabled: !!enabled };
 }
 function toUpdatePayload({field, op, value}){
   return { config: { field, op, value } };
 }
 
-/* ========= Рендер ========= */
+/* ========= Рендер правил ========= */
 function ruleItemHTML(rule) {
   const title = (rule.name || 'Без названия');
   const onClass = rule.enabled ? 'is-on' : '';
@@ -149,7 +142,7 @@ rulesList.addEventListener('click', async (e) => {
     return;
   }
 
-  // Открытие модалки редактирования
+  // Открыть модалку редактирования
   if (btn) openEditModal(btn.dataset.rule);
 });
 
@@ -235,7 +228,7 @@ async function saveAddModal() {
     field: addFieldSelect.value,
     op: addOpSelect.value,
     value: Number(addThresholdInput.value)||0,
-    enabled: true   // по умолчанию включаем
+    enabled: true
   });
 
   try {
@@ -274,9 +267,9 @@ async function initRules(){
   }
 }
 
-/* ========= Транзакции: рендер в таблицу (пуллинг) ========= */
-const TX_POLL_MS = 3000;   // период опроса
-const TX_LIMIT   = 10;     // строк на экране
+/* ========= Транзакции: пуллинг и рендер ========= */
+const TX_POLL_MS = 3000;
+const TX_LIMIT   = 10;
 let   txTimer    = null;
 let   txAbort    = null;
 
@@ -288,24 +281,42 @@ function fmtAmount(v) {
   return Number.isFinite(n) ? n.toFixed(2) : String(v);
 }
 function safe(v){ return v == null ? '' : String(v); }
+function fmtTs(v) {
+  if (!v) return '';
+  const t = Date.parse(v);
+  if (!Number.isFinite(t)) return String(v);
+  // ISO → локальное время читабельно
+  const d = new Date(t);
+  return d.toLocaleString();
+}
+
+/** Универсальный маппер: пытаемся взять поле либо из верхнего уровня,
+ *  либо из payload (где у тебя реальные атрибуты транзакции).
+ */
+function mapTxToColumns(tx) {
+  const p = tx?.payload || tx || {};
+  return {
+    transaction_id: tx.tx_id || p.transaction_id || p.id || '',
+    timestamp:      p.timestamp || tx.created_at || '',
+    sender_account: p.sender_account || p.from_account || '',
+    receiver_account: p.receiver_account || p.to_account || '',
+    amount:         p.amount,
+    transaction_type: p.transaction_type || p.type || '',
+    is_fraud:       (tx.result && (tx.result.is_fraud ?? tx.result.fraud_flag))
+                    ?? p.is_fraud
+  };
+}
 
 function txRowHTML(tx) {
-  const tid  = safe(tx.transaction_id);
-  const ts   = safe(tx.timestamp);
-  const snd  = safe(tx.sender_account);
-  const rcv  = safe(tx.receiver_account);
-  const amt  = fmtAmount(tx.amount);
-  const ttype= safe(tx.transaction_type);
-  const fraud= tx.is_fraud == null ? '' : String(tx.is_fraud);
-
+  const m = mapTxToColumns(tx);
   return `<tr>
-    <td>${tid}</td>
-    <td>${ts}</td>
-    <td>${snd}</td>
-    <td>${rcv}</td>
-    <td>${amt}</td>
-    <td>${ttype}</td>
-    <td>${fraud}</td>
+    <td>${safe(m.transaction_id)}</td>
+    <td>${safe(fmtTs(m.timestamp))}</td>
+    <td>${safe(m.sender_account)}</td>
+    <td>${safe(m.receiver_account)}</td>
+    <td>${fmtAmount(m.amount)}</td>
+    <td>${safe(m.transaction_type)}</td>
+    <td>${m.is_fraud == null ? '' : String(m.is_fraud)}</td>
   </tr>`;
 }
 
@@ -324,8 +335,8 @@ async function fetchTransactions() {
 
 function sortByTimestampDesc(list) {
   return [...list].sort((a,b) => {
-    const ta = Date.parse(a?.timestamp || '') || 0;
-    const tb = Date.parse(b?.timestamp || '') || 0;
+    const ta = Date.parse(mapTxToColumns(a).timestamp || '') || 0;
+    const tb = Date.parse(mapTxToColumns(b).timestamp || '') || 0;
     return tb - ta;
   });
 }
