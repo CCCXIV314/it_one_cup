@@ -248,22 +248,7 @@ function fmtAmount(v) {
 }
 function safe(v){ return v == null ? '' : String(v); }
 
-// массив из разных форматов
-function extractTxArray(raw){
-  if (Array.isArray(raw)) return raw;
-  if (raw && Array.isArray(raw.items)) return raw.items;
-  if (raw && Array.isArray(raw.data)) return raw.data;
-  if (raw && Array.isArray(raw.transactions)) return raw.transactions;
-  if (raw && typeof raw === 'object') {
-    const vals = Object.values(raw);
-    const firstArr = vals.find(v => Array.isArray(v));
-    if (firstArr) return firstArr;
-  }
-  return [];
-}
-
-// Нормализация под столбцы таблицы.
-// В ПОСЛЕДНЮЮ КОЛОНКУ кладём status (вместо is_fraud).
+// нормализация (берём status в последний столбец)
 function normalizeTx(raw) {
   const t = raw?.transaction ? raw.transaction : raw;
   const payload = t?.payload || {};
@@ -286,7 +271,6 @@ function normalizeTx(raw) {
   const transaction_type =
     payload.transaction_type ?? payload.type ?? t?.type ?? '';
 
-  // вот тут берём статус
   const status =
     t?.status ?? raw?.status ?? (typeof result.alert !== 'undefined' ? (result.alert ? 'alert' : 'done') : '');
 
@@ -297,29 +281,21 @@ function normalizeTx(raw) {
     receiver_account,
     amount,
     transaction_type,
-    status   // вместо is_fraud
+    status
   };
 }
 
-function txRowHTML(tx, rawFallback) {
-  const allEmpty =
-    !tx.transaction_id && !tx.timestamp && !tx.sender_account &&
-    !tx.receiver_account && !tx.amount && !tx.transaction_type && !tx.status;
-
-  if (allEmpty) {
-    const s = JSON.stringify(rawFallback);
-    const brief = s.length > 140 ? s.slice(0, 140) + '…' : s;
-    return `<tr><td colspan="7" style="color: var(--subtle); text-align:left;">${brief}</td></tr>`;
-  }
-
-  return `<tr>
+function txRowHTML(raw) {
+  const tx = normalizeTx(raw);
+  // добавляем data-tx-id и класс для делегирования клика
+  return `<tr class="tx-row" data-tx-id="${safe(tx.transaction_id)}">
     <td>${safe(tx.transaction_id)}</td>
     <td>${safe(tx.timestamp)}</td>
     <td>${safe(tx.sender_account)}</td>
     <td>${safe(tx.receiver_account)}</td>
     <td>${fmtAmount(tx.amount)}</td>
     <td>${safe(tx.transaction_type)}</td>
-    <td>${safe(tx.status)}</td>   <!-- здесь теперь статус -->
+    <td>${safe(tx.status)}</td>
   </tr>`;
 }
 
@@ -349,7 +325,7 @@ async function renderTransactionsOnce() {
   if (!txBody) return;
   try {
     const raw = await fetchTransactions();
-    const list = extractTxArray(raw);
+    const list = Array.isArray(raw) ? raw : (Array.isArray(raw.items) ? raw.items : []);
     const top = sortByTimestampDesc(list).slice(0, TX_LIMIT);
 
     if (top.length === 0) {
@@ -357,7 +333,7 @@ async function renderTransactionsOnce() {
       return;
     }
 
-    txBody.innerHTML = top.map(item => txRowHTML(normalizeTx(item), item)).join('');
+    txBody.innerHTML = top.map(txRowHTML).join('');
   } catch (e) {
     console.error('Transactions update failed:', e);
     txBody.innerHTML = `<tr><td colspan="7" style="text-align:center; color: var(--subtle);">Ошибка загрузки</td></tr>`;
@@ -376,6 +352,16 @@ function stopTransactionsPolling() {
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') startTransactionsPolling();
   else stopTransactionsPolling();
+});
+
+/* ====== КЛИК ПО СТРОКЕ: Переход на страницу деталей ====== */
+txBody?.addEventListener('click', (e) => {
+  const tr = e.target.closest('tr.tx-row');
+  if (!tr) return;
+  const txId = tr.dataset.txId;
+  if (!txId) return;
+  // отдаём страницу app/static/transactions.html через твой роутер
+  window.location.href = `/api/v1/admin/transactions?tx_id=${encodeURIComponent(txId)}`;
 });
 
 /* ========= Старт ========= */
