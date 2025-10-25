@@ -23,7 +23,7 @@ body{
   line-height:1.5;
 }
 
-/* ====== INDEX (таблица + правила) ====== */
+/* ================== INDEX (таблица + правила) ================== */
 .page{
   min-height:100%;
   display:flex;
@@ -40,6 +40,7 @@ body{
   gap:25px;
 }
 
+/* Левая карточка с таблицей */
 .table-card{
   background:var(--card);
   border:1px solid var(--muted);
@@ -81,6 +82,7 @@ tbody td{
 }
 tbody tr:hover{background:var(--accent)}
 
+/* Правая карточка с правилами */
 .rules-card{
   background:var(--card);
   border:1px solid var(--muted);
@@ -271,12 +273,18 @@ tbody tr:hover{background:var(--accent)}
   .btn{padding:10px 14px;font-size:16px}
 }
 
-/* ====== TRANSACTIONS (детали, фулл-ширина) ====== */
-.tx-page{
-  width:100%;
-  max-width:none;          /* тянем на всю ширину экрана */
-  margin:0;
-  padding:32px clamp(16px,4vw,48px);
+/* ================== TRANSACTIONS (детали, на всю ширину) ================== */
+/* Если вдруг на <main> остался .page — эти правила перебьют центровку */
+main.tx-page,
+.page.tx-page{
+  display:block !important;
+  width:100% !important;
+  max-width:none !important;
+  margin:0 !important;
+  padding:32px clamp(16px,4vw,48px) !important;
+  align-items:initial !important;
+  justify-content:initial !important;
+  min-width:0 !important;
   overflow-x:hidden;
 }
 
@@ -304,7 +312,7 @@ tbody tr:hover{background:var(--accent)}
 
 .tx-cards{
   display:grid;
-  grid-template-columns:repeat(12, minmax(0,1fr)); /* не уезжает вправо */
+  grid-template-columns:repeat(12, minmax(0,1fr)); /* не «уезжает» вправо на больших экранах */
   gap:16px;
   width:100%;
   min-width:0;
@@ -329,7 +337,7 @@ tbody tr:hover{background:var(--accent)}
 .kv dt{color:var(--subtle);overflow-wrap:anywhere}
 .kv dd{margin:0;word-break:break-word;overflow-wrap:anywhere}
 
-/* «Сырые» логи текстом с подсветкой уровня */
+/* «Сырые» логи (текстом) с аккуратной подсветкой */
 .logs-raw{
   max-height:56vh;overflow:auto;
   border:1px solid var(--muted);border-radius:10px;background:#fff;
