@@ -8,7 +8,7 @@ const rulesList = document.querySelector('.rules-list');
 
 /* Редактирование существующего правила */
 const editModal = document.getElementById('rule-config-modal');
-const editFieldSelect = document.getElementById('edit-field-select'); // селект в модалке редактирования
+const editFieldSelect = document.getElementById('edit-field-select');
 const opSelect = document.getElementById('op-select');
 const thresholdInput = document.getElementById('threshold-input');
 const cancelBtn = document.getElementById('cancel-btn');
@@ -25,7 +25,6 @@ const addCancelBtn = document.getElementById('add-cancel-btn');
 const addSaveBtn = document.getElementById('add-save-btn');
 
 /* ========= Состояние ========= */
-// UI-правило: { id, name, enabled, field, op, value }
 let RULES = [];
 let currentRuleId = null;
 
@@ -65,25 +64,20 @@ const RulesAPI = {
   remove: (id) => api(`/rules/${id}`, { method:'DELETE' })
 };
 
-/* ========= Трансформация RuleResponse <-> UI ========= */
+/* ========= RuleResponse <-> UI ========= */
 function toUI(ruleResp){
   const cfg = ruleResp?.config || {};
   return {
     id: ruleResp.id,
     name: ruleResp.name ?? '',
-    enabled: ruleResp.enabled ?? true,   // по умолчанию включено
+    enabled: ruleResp.enabled ?? true,
     field: cfg.field ?? 'timestamp',
     op: cfg.op ?? '>',
     value: Number(cfg.value ?? 10)
   };
 }
 function toCreatePayload({name, field, op, value, enabled}){
-  return {
-    name: name ?? '',
-    type: 'threshold',
-    config: { field, op, value },
-    enabled: !!enabled
-  };
+  return { name: name ?? '', type: 'threshold', config: { field, op, value }, enabled: !!enabled };
 }
 function toUpdatePayload({field, op, value}){
   return { config: { field, op, value } };
@@ -94,7 +88,6 @@ function ruleItemHTML(rule) {
   const title = (rule.name || 'Без названия');
   const onClass = rule.enabled ? 'is-on' : '';
   const aria = rule.enabled ? 'true' : 'false';
-
   return `
     <div class="rule-item" data-rule="${rule.id}">
       <button class="rule-btn" type="button" data-rule="${rule.id}">
@@ -108,13 +101,11 @@ function ruleItemHTML(rule) {
   `.trim();
 }
 function renderRules() {
-  const html = [...RULES].sort((a,b)=>Number(a.id)-Number(b.id)).map(ruleItemHTML).join('\n');
-  rulesList.innerHTML = html;
+  rulesList.innerHTML = [...RULES].sort((a,b)=>Number(a.id)-Number(b.id)).map(ruleItemHTML).join('\n');
 }
 
-/* ========= Делегирование по списку правил ========= */
+/* ========= Делегирование по правилам ========= */
 rulesList.addEventListener('click', async (e) => {
-  // Удаление
   const delBtn = e.target.closest('.rule-delete');
   if (delBtn) {
     const id = delBtn.dataset.rule;
@@ -126,10 +117,8 @@ rulesList.addEventListener('click', async (e) => {
     return;
   }
 
-  // Тоггл чекбокса
   const indicator = e.target.closest('.rule-status');
   const btn = e.target.closest('.rule-btn');
-
   if (indicator && btn) {
     e.stopPropagation();
     const id = btn.dataset.rule;
@@ -137,18 +126,11 @@ rulesList.addEventListener('click', async (e) => {
     const old = rule.enabled;
     rule.enabled = !old;
     toggleIndicator(indicator, rule.enabled);
-    try {
-      await RulesAPI.toggle(id, rule.enabled);
-    } catch (err){
-      console.error(err);
-      rule.enabled = old;
-      toggleIndicator(indicator, old);
-      alert('Не удалось изменить статус правила');
-    }
+    try { await RulesAPI.toggle(id, rule.enabled); }
+    catch (err){ console.error(err); rule.enabled = old; toggleIndicator(indicator, old); alert('Не удалось изменить статус правила'); }
     return;
   }
 
-  // Открыть модалку редактирования
   if (btn) openEditModal(btn.dataset.rule);
 });
 
@@ -156,8 +138,7 @@ rulesList.addEventListener('keydown', (e) => {
   const indicator = e.target.closest('.rule-status');
   const btn = e.target.closest('.rule-btn');
   if (indicator && btn && (e.key === ' ' || e.key === 'Spacebar' || e.key === 'Enter')) {
-    e.preventDefault(); e.stopPropagation();
-    indicator.click();
+    e.preventDefault(); e.stopPropagation(); indicator.click();
   }
 });
 
@@ -165,11 +146,9 @@ rulesList.addEventListener('keydown', (e) => {
 function openEditModal(id) {
   const rule = byId(id); if (!rule) return;
   currentRuleId = rule.id;
-
   if (editFieldSelect) editFieldSelect.value = rule.field;
   opSelect.value = rule.op;
   thresholdInput.value = rule.value;
-
   editModal.classList.add('is-open');
   editModal.setAttribute('aria-hidden','false');
   setTimeout(() => thresholdInput.focus(), 0);
@@ -201,18 +180,11 @@ async function saveEditModal() {
     alert('Не удалось сохранить изменения');
   }
 }
-
 saveBtn.addEventListener('click', saveEditModal);
 cancelBtn.addEventListener('click', closeEditModal);
-editModal.addEventListener('click', (e) => {
-  if (e.target.classList.contains('modal__backdrop')) closeEditModal();
-});
-document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && editModal.classList.contains('is-open')) closeEditModal();
-});
-thresholdInput.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') saveEditModal();
-});
+editModal.addEventListener('click', (e) => { if (e.target.classList.contains('modal__backdrop')) closeEditModal(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && editModal.classList.contains('is-open')) closeEditModal(); });
+thresholdInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') saveEditModal(); });
 
 /* ========= Добавление ========= */
 function openAddModal() {
@@ -224,17 +196,14 @@ function openAddModal() {
   addModal.setAttribute('aria-hidden','false');
   setTimeout(()=> addNameInput.focus(), 0);
 }
-function closeAddModal() {
-  addModal.classList.remove('is-open');
-  addModal.setAttribute('aria-hidden','true');
-}
+function closeAddModal() { addModal.classList.remove('is-open'); addModal.setAttribute('aria-hidden','true'); }
 async function saveAddModal() {
   const payload = toCreatePayload({
     name: (addNameInput.value||'').trim(),
     field: addFieldSelect.value,
     op: addOpSelect.value,
     value: Number(addThresholdInput.value)||0,
-    enabled: true   // по умолчанию включаем
+    enabled: true
   });
 
   try {
@@ -247,19 +216,12 @@ async function saveAddModal() {
     alert('Не удалось создать правило');
   }
 }
-
-if (addRuleBtn) addRuleBtn.addEventListener('click', openAddModal);
-if (addSaveBtn) addSaveBtn.addEventListener('click', saveAddModal);
-if (addCancelBtn) addCancelBtn.addEventListener('click', closeAddModal);
-addModal.addEventListener('click', (e) => {
-  if (e.target.classList.contains('modal__backdrop')) closeAddModal();
-});
-document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && addModal.classList.contains('is-open')) closeAddModal();
-});
-addThresholdInput.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') saveAddModal();
-});
+addRuleBtn?.addEventListener('click', openAddModal);
+addSaveBtn?.addEventListener('click', saveAddModal);
+addCancelBtn?.addEventListener('click', closeAddModal);
+addModal?.addEventListener('click', (e) => { if (e.target.classList.contains('modal__backdrop')) closeAddModal(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && addModal.classList.contains('is-open')) closeAddModal(); });
+addThresholdInput?.addEventListener('keydown', (e) => { if (e.key === 'Enter') saveAddModal(); });
 
 /* ========= Инициализация правил ========= */
 async function initRules(){
@@ -273,9 +235,9 @@ async function initRules(){
   }
 }
 
-/* ========= Транзакции: рендер в таблицу (пуллинг) ========= */
-const TX_POLL_MS = 3000;   // период опроса
-const TX_LIMIT   = 10;     // строк на экране
+/* ========= Транзакции (таблица) ========= */
+const TX_POLL_MS = 3000;
+const TX_LIMIT   = 10;
 let   txTimer    = null;
 let   txAbort    = null;
 
@@ -288,49 +250,47 @@ function fmtAmount(v) {
 }
 function safe(v){ return v == null ? '' : String(v); }
 
-/** Приводим разные форматы ответа бэка к плоскому виду под колонки таблицы */
-function normalizeTx(raw) {
-  // В списке может приходить либо транзакция целиком, либо объект {transaction, logs}
-  const t = raw?.transaction ? raw.transaction : raw;
+// вытягиваем массив из разных форматов ответа
+function extractTxArray(raw){
+  if (Array.isArray(raw)) return raw;
+  if (raw && Array.isArray(raw.items)) return raw.items;
+  if (raw && Array.isArray(raw.data)) return raw.data;
+  if (raw && Array.isArray(raw.transactions)) return raw.transactions;
+  // иногда могут вернуть объект-словарь id->tx
+  if (raw && typeof raw === 'object') {
+    const vals = Object.values(raw);
+    const firstArr = vals.find(v => Array.isArray(v));
+    if (firstArr) return firstArr;
+  }
+  return [];
+}
 
+/** Нормализуем объект транзакции к колонкам таблицы */
+function normalizeTx(raw) {
+  const t = raw?.transaction ? raw.transaction : raw;
   const payload = t?.payload || {};
   const result  = t?.result || {};
 
   const transaction_id =
-    t?.tx_id ??
-    t?.transaction_id ??
-    payload.transaction_id ??
-    payload.id ?? '';
+    t?.tx_id ?? t?.transaction_id ?? payload.transaction_id ?? payload.id ?? '';
 
   const timestamp =
-    payload.timestamp ??
-    t?.created_at ??
-    payload.time ??
-    '';
+    payload.timestamp ?? t?.created_at ?? t?.timestamp ?? payload.time ?? '';
 
   const sender_account =
-    payload.sender_account ??
-    payload.from_account ??
-    payload.source_account ??
-    '';
+    payload.sender_account ?? payload.from_account ?? payload.source_account ?? '';
 
   const receiver_account =
-    payload.receiver_account ??
-    payload.to_account ??
-    payload.destination_account ??
-    '';
+    payload.receiver_account ?? payload.to_account ?? payload.destination_account ?? '';
 
-  const amount =
-    payload.amount ?? '';
+  const amount = payload.amount ?? t?.amount ?? '';
 
   const transaction_type =
-    payload.transaction_type ??
-    payload.type ??
-    '';
+    payload.transaction_type ?? payload.type ?? t?.type ?? '';
 
   const is_fraud =
     (result && typeof result.is_fraud !== 'undefined') ? result.is_fraud
-      : (typeof payload.is_fraud !== 'undefined' ? payload.is_fraud : '');
+      : (typeof payload.is_fraud !== 'undefined' ? payload.is_fraud : (t?.is_fraud ?? ''));
 
   return {
     transaction_id,
@@ -343,7 +303,19 @@ function normalizeTx(raw) {
   };
 }
 
-function txRowHTML(tx) {
+function txRowHTML(tx, rawFallback) {
+  // если все ключевые поля пустые — покажем компактный JSON сырца в первой ячейке
+  const allEmpty =
+    !tx.transaction_id && !tx.timestamp && !tx.sender_account &&
+    !tx.receiver_account && !tx.amount && !tx.transaction_type && (tx.is_fraud === '' || typeof tx.is_fraud === 'undefined');
+
+  if (allEmpty) {
+    const brief = JSON.stringify(rawFallback).slice(0, 140) + (JSON.stringify(rawFallback).length > 140 ? '…' : '');
+    return `<tr>
+      <td colspan="7" style="color: var(--subtle); text-align:left;">${brief}</td>
+    </tr>`;
+  }
+
   return `<tr>
     <td>${safe(tx.transaction_id)}</td>
     <td>${safe(tx.timestamp)}</td>
@@ -358,14 +330,13 @@ function txRowHTML(tx) {
 async function fetchTransactions() {
   if (txAbort) txAbort.abort();
   txAbort = new AbortController();
-
   const url = `${API_BASE}/transactions/?limit=${TX_LIMIT}`;
   const res = await fetch(url, { signal: txAbort.signal });
   if (!res.ok) {
     const text = await res.text().catch(()=> '');
     throw new Error(`${res.status} ${res.statusText}: ${text || 'transactions fetch error'}`);
   }
-  return res.json(); // массив
+  return res.json();
 }
 
 function sortByTimestampDesc(list) {
@@ -381,17 +352,19 @@ function sortByTimestampDesc(list) {
 async function renderTransactionsOnce() {
   if (!txBody) return;
   try {
-    const list = await fetchTransactions();
-    const arr = Array.isArray(list) ? list : [];
-    const top = sortByTimestampDesc(arr).slice(0, TX_LIMIT).map(normalizeTx);
+    const raw = await fetchTransactions();
+    const list = extractTxArray(raw);
+    const top = sortByTimestampDesc(list).slice(0, TX_LIMIT);
 
     if (top.length === 0) {
       txBody.innerHTML = `<tr><td colspan="7" style="text-align:center; color: var(--subtle);">Нет данных</td></tr>`;
       return;
     }
-    txBody.innerHTML = top.map(txRowHTML).join('');
+
+    txBody.innerHTML = top.map(item => txRowHTML(normalizeTx(item), item)).join('');
   } catch (e) {
     console.error('Transactions update failed:', e);
+    txBody.innerHTML = `<tr><td colspan="7" style="text-align:center; color: var(--subtle);">Ошибка загрузки</td></tr>`;
   }
 }
 
