@@ -41,9 +41,6 @@ body {
 
 .container {
   width: min(1440px, 100%);
-  display: grid;
-  grid-template-columns: 3fr 1fr;
-  gap: 25px;
 }
 
 /* Левая карточка с таблицей */
