@@ -2,167 +2,136 @@
 
 const API_BASE = '/api/v1';
 
-function qs(name){
-  const m = new URLSearchParams(window.location.search);
-  return m.get(name);
-}
-
-function el(tag, attrs={}, ...children){
-  const node = document.createElement(tag);
-  Object.entries(attrs||{}).forEach(([k,v])=>{
-    if (k === 'class') node.className = v;
-    else if (k.startsWith('on') && typeof v === 'function') node.addEventListener(k.slice(2), v);
-    else node.setAttribute(k, v);
-  });
-  for (const ch of children){
-    if (ch == null) continue;
-    if (typeof ch === 'string') node.appendChild(document.createTextNode(ch));
-    else node.appendChild(ch);
-  }
-  return node;
-}
-
+function safe(v){ return v==null ? '' : String(v); }
 function fmtDate(x){
-  if (!x && x!==0) return '';
-  // может прийти ISO-строка, может секунды/миллисекунды
+  if (x==null) return '';
   if (typeof x === 'string') {
     const d = new Date(x);
     return isNaN(d) ? x : d.toISOString();
   }
   if (typeof x === 'number') {
-    // если это похоже на секунды (<= 10^11) — умножим
     const ms = x < 1e12 ? Math.round(x*1000) : Math.round(x);
     const d = new Date(ms);
     return isNaN(d) ? String(x) : d.toISOString();
   }
   return String(x);
 }
-
-async function fetchTx(txId){
-  const res = await fetch(`${API_BASE}/transactions/${encodeURIComponent(txId)}`);
-  if (!res.ok){
-    const t = await res.text().catch(()=> '');
-    throw new Error(`${res.status} ${res.statusText}: ${t}`);
-  }
-  return res.json();
+function el(tag, cls, text){
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text!=null) e.textContent = text;
+  return e;
+}
+function getTxId(){
+  const u = new URL(location.href);
+  return u.searchParams.get('id') || u.searchParams.get('tx_id');
 }
 
-function card(title, contentEl){
-  return el('article', { class: 'table-card', style: 'padding:18px; gap:8px; display:flex; flex-direction:column;' },
-    el('div', { class:'table-header' }, title),
-    contentEl
-  );
+async function getTx(id){
+  const r = await fetch(`${API_BASE}/transactions/${encodeURIComponent(id)}`);
+  if (!r.ok) throw new Error(await r.text().catch(()=>r.statusText));
+  return r.json();
 }
 
-function row(label, value){
-  return el('div', { style:'display:flex; gap:12px; align-items:baseline; padding:6px 0; border-bottom:1px solid var(--muted);' },
-    el('div', { style:'min-width:220px; color:var(--subtle);' }, label),
-    el('div', {}, value==null ? '' : String(value))
-  );
+function levelClass(item){
+  const lvl = (item?.labels?.level || item?.json?.level || item?.level || '').toString().toUpperCase();
+  if (lvl.includes('ERR')) return 'error';
+  if (lvl.includes('WARN')) return 'warn';
+  return 'info';
 }
 
-function buildMetaCard(t){
-  const box = el('div');
-  box.append(
-    row('Tx ID', t.tx_id),
-    row('Correlation ID', t.correlation_id),
-    row('Status', t.status),
-    row('Created at', fmtDate(t.created_at)),
-    row('Updated at', fmtDate(t.updated_at)),
-    row('Processed at', fmtDate(t.processed_at)),
-  );
-  // payload (если есть)
-  const p = t.payload || {};
-  box.append(
-    row('Amount', p.amount),
-    row('From account', p.from_account || p.sender_account),
-    row('To account', p.to_account || p.receiver_account),
-    row('Type', p.type || p.transaction_type),
-    row('Merchant category', p.merchant_category),
-    row('Location', p.location),
-    row('Device used', p.device_used),
-    row('IP', p.ip_address),
-    row('Device hash', p.device_hash),
-    row('Timestamp', fmtDate(p.timestamp))
-  );
-  return card('Транзакция', box);
-}
+function render(root, data){
+  const tx = data?.transaction || {};
+  const payload = tx.payload || {};
+  root.innerHTML = '';
 
-function buildLogsCard(logs){
-  const wrap = el('div');
-  if (!Array.isArray(logs) || logs.length===0){
-    wrap.append(row('Логи', 'Нет записей'));
-    return card('Логи обработки', wrap);
-  }
-  logs.forEach((entry, i)=>{
-    // формат из Loki: entry.ts, entry.msg, entry.json, entry.labels
-    const lab = entry.labels || {};
-    const jsn = entry.json || {};
-    const msg = lab.message || jsn.message || entry.msg || '';
-    const lvl = lab.level || jsn.level || '';
-    const mod = lab.module || jsn.module || '';
-    const fn  = lab.function || jsn.function || '';
-    const ln  = lab.lineno || jsn.lineno || '';
-    const file= lab.filename || jsn.pathname || '';
-    const tsRaw = lab.timestamp || jsn.timestamp || entry.ts;
-    const time = fmtDate(tsRaw);
+  // Кнопка назад + заголовок
+  const back = el('button','tx-back','← Назад');
+  back.onclick = ()=> history.length>1 ? history.back() : location.href='/api/v1/admin';
+  root.appendChild(back);
 
-    const item = el('div', { style:'padding:10px 0; border-bottom:1px dashed var(--muted);' },
-      el('div', { style:'display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap;' },
-        el('strong', {}, msg),
-        el('span', { style:'color:var(--subtle);' }, time)
-      ),
-      el('div', { style:'margin-top:6px; color:var(--subtle); font-size:14px;' },
-        [lvl && `level=${lvl}`, mod && `module=${mod}`, fn && `func=${fn}`, ln && `line=${ln}`].filter(Boolean).join(' · ')
-      ),
-      file ? el('div', { style:'margin-top:4px; font-size:13px; color:var(--subtle);' }, file) : el('span')
-    );
-    wrap.append(item);
+  const header = el('div','tx-header');
+  header.append(
+    el('div','tx-title', `Транзакция ${safe(tx.tx_id)}`),
+    el('div','tx-meta', `Статус: ${safe(tx.status)} • Correlation: ${safe(tx.correlation_id)}`),
+    el('div','tx-meta', `Создана: ${fmtDate(tx.created_at)} • Обновлена: ${fmtDate(tx.updated_at)}`)
+  );
+  root.appendChild(header);
+
+  // Сетка карточек
+  const grid = el('div','tx-cards');
+
+  // Payload/meta
+  const cardPayload = el('section','card card--payload');
+  cardPayload.append(el('h3', null, 'Payload'));
+  const kv1 = el('dl','kv');
+  [
+    ['amount', payload.amount],
+    ['from_account', payload.from_account || payload.sender_account],
+    ['to_account', payload.to_account || payload.receiver_account],
+    ['type', payload.type || payload.transaction_type],
+    ['merchant_category', payload.merchant_category],
+    ['location', payload.location],
+    ['device_used', payload.device_used],
+    ['ip_address', payload.ip_address],
+    ['device_hash', payload.device_hash],
+    ['timestamp', fmtDate(payload.timestamp)],
+  ].forEach(([k,v])=>{
+    kv1.append(el('dt',null,k), el('dd',null,safe(v)));
   });
-  return card('Логи обработки', wrap);
+  cardPayload.append(kv1);
+
+  const cardMeta = el('section','card card--meta');
+  cardMeta.append(el('h3', null, 'Meta'));
+  const kv2 = el('dl','kv');
+  [
+    ['tx_id', tx.tx_id],
+    ['status', tx.status],
+    ['correlation_id', tx.correlation_id],
+    ['created_at', fmtDate(tx.created_at)],
+    ['processed_at', fmtDate(tx.processed_at)],
+    ['updated_at', fmtDate(tx.updated_at)],
+    ['reviewed_at', fmtDate(tx.reviewed_at)],
+  ].forEach(([k,v])=> kv2.append(el('dt',null,k), el('dd',null,safe(v))));
+  cardMeta.append(kv2);
+
+  // Логи: raw текст строками
+  const cardLogs = el('section','card card--logs');
+  cardLogs.append(el('h3', null, 'Логи (raw)'));
+  const box = el('div','logs-raw');
+
+  const logs = Array.isArray(data.logs) ? data.logs : [];
+  if (logs.length === 0){
+    box.append(el('pre','log-line info','Нет логов'));
+  } else {
+    logs.forEach(item=>{
+      let text = '';
+      if (typeof item?.msg === 'string' && item.msg.trim()) {
+        text = item.msg;
+      } else {
+        try { text = JSON.stringify(item, null, 2); }
+        catch { text = String(item); }
+      }
+      const line = el('pre', `log-line ${levelClass(item)}`);
+      line.textContent = text;
+      box.append(line);
+    });
+  }
+  cardLogs.append(box);
+
+  grid.append(cardPayload, cardMeta, cardLogs);
+  root.appendChild(grid);
 }
 
-function ensureRoot(){
-  let root = document.getElementById('tx-root');
-  if (!root){
-    root = el('main', { id:'tx-root', class:'page' });
-    const container = el('section', { class:'container', id:'tx-container', style:'display:flex; flex-direction:column; gap:20px;' });
-    root.append(container);
-    document.body.innerHTML = '';  // если статическая страница пустая — рендерим всё сами
-    document.body.appendChild(root);
-  }
-  return document.getElementById('tx-container') || root;
-}
-
-async function init(){
-  const txId = qs('tx_id');
-  const container = ensureRoot();
-
-  // хлебные крошки/кнопка назад
-  const back = el('div', { style:'margin-bottom:10px;' },
-    el('button', { class:'btn', onclick:()=> history.back() }, '← Назад')
-  );
-  container.append(back);
-
-  if (!txId){
-    container.append(card('Ошибка', el('div', {}, 'tx_id не передан в query-параметрах')));
-    return;
-  }
-
-  try {
-    const data = await fetchTx(txId);
-    // data: { transaction: {...}, logs: [...] }
-    const t = data.transaction || {};
-    const logs = data.logs || [];
-
-    container.append(
-      buildMetaCard(t),
-      buildLogsCard(logs)
-    );
-  } catch (e){
+(async function init(){
+  const id = getTxId();
+  const root = document.getElementById('tx-root');
+  if (!root) return;
+  try{
+    const data = await getTx(id);
+    render(root, data);
+  }catch(e){
+    root.innerHTML = `<p style="color:#c53030">Не удалось загрузить транзакцию: ${e.message||e}</p>`;
     console.error(e);
-    container.append(card('Ошибка загрузки', el('div', {}, String(e.message || e))));
   }
-}
-
-init();
+})();

@@ -428,3 +428,38 @@ tbody tr:hover{background:var(--accent)}
 }
 
 
+/* ===== Transactions details — фикс раскладки и переносов ===== */
+.tx-page{max-width:1200px;margin:32px auto;padding:0 20px;overflow-x:hidden;}
+.tx-back{display:inline-flex;align-items:center;gap:8px;padding:8px 12px;border:1px solid var(--muted);
+  background:var(--btn);border-radius:10px;cursor:pointer;}
+.tx-back:hover{background:var(--btn-hover);}
+.tx-header{margin:18px 0 22px;display:flex;flex-wrap:wrap;gap:10px 16px;align-items:flex-start;min-width:0;}
+.tx-title{flex:1 1 100%;font-weight:700;font-size:22px;word-break:break-word;overflow-wrap:anywhere;}
+.tx-meta{color:var(--subtle);font-size:14px;overflow-wrap:anywhere;}
+
+.tx-cards{display:grid;grid-template-columns:repeat(12,1fr);gap:16px;min-width:0;}
+.card{background:var(--card);border:1px solid var(--muted);border-radius:var(--radius);
+  box-shadow:0 6px 20px rgba(0,0,0,.06);padding:16px;min-width:0;overflow:hidden;}
+.card--payload{grid-column:span 5;}
+.card--meta{grid-column:span 7;}
+.card--logs{grid-column:1 / -1;}
+
+.kv{display:grid;grid-template-columns:180px 1fr;gap:8px 14px;font-size:15px;}
+.kv dt{color:var(--subtle);overflow-wrap:anywhere;}
+.kv dd{margin:0;color:var(--text);word-break:break-word;overflow-wrap:anywhere;}
+
+/* ===== Raw logs ===== */
+.logs-raw{max-height:56vh;overflow:auto;border:1px solid var(--muted);border-radius:10px;background:#fff;}
+.log-line{white-space:pre-wrap;word-break:break-word;margin:0;padding:8px 10px;border-bottom:1px solid var(--muted);
+  font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;font-size:13px;}
+.log-line:last-child{border-bottom:none;}
+.log-line.info{background:#f0fff4;color:#22543d;}   /* зелёный */
+.log-line.warn{background:#fffaf0;color:#7b341e;}   /* жёлтый */
+.log-line.error{background:#fff5f5;color:#742a2a;}  /* красный */
+
+/* Responsive */
+@media (max-width:980px){
+  .tx-cards{grid-template-columns:1fr;}
+  .card--payload,.card--meta,.card--logs{grid-column:1 / -1;}
+  .kv{grid-template-columns:130px 1fr;}
+}
