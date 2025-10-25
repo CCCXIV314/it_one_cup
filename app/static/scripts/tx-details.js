@@ -24,13 +24,11 @@ function el(tag, attrs={}, ...children){
 
 function fmtDate(x){
   if (!x && x!==0) return '';
-  // может прийти ISO-строка, может секунды/миллисекунды
   if (typeof x === 'string') {
     const d = new Date(x);
     return isNaN(d) ? x : d.toISOString();
   }
   if (typeof x === 'number') {
-    // если это похоже на секунды (<= 10^11) — умножим
     const ms = x < 1e12 ? Math.round(x*1000) : Math.round(x);
     const d = new Date(ms);
     return isNaN(d) ? String(x) : d.toISOString();
@@ -61,8 +59,11 @@ function row(label, value){
   );
 }
 
+/* ===== Карточка 1: сами поля транзакции + ДОБАВЛЕНО result ===== */
 function buildMetaCard(t){
   const box = el('div');
+
+  // верх — meta по транзакции
   box.append(
     row('Tx ID', t.tx_id),
     row('Correlation ID', t.correlation_id),
@@ -71,7 +72,8 @@ function buildMetaCard(t){
     row('Updated at', fmtDate(t.updated_at)),
     row('Processed at', fmtDate(t.processed_at)),
   );
-  // payload (если есть)
+
+  // середина — payload
   const p = t.payload || {};
   box.append(
     row('Amount', p.amount),
@@ -85,16 +87,30 @@ function buildMetaCard(t){
     row('Device hash', p.device_hash),
     row('Timestamp', fmtDate(p.timestamp))
   );
+
+  // низ — ДОБАВЛЕН result (alerts / score / alert)
+  const r = t.result || {};
+  const alerts = Array.isArray(r.alerts) ? r.alerts.join(', ') : (r.alerts ?? '');
+  const score  = (r.score ?? '') === '' ? '' : String(r.score);
+  const alert  = (r.alert === true ? 'true' : (r.alert === false ? 'false' : ''));
+
+  box.append(
+    row('result.alerts', alerts),
+    row('result.score', score),
+    row('result.alert', alert)
+  );
+
   return card('Транзакция', box);
 }
 
+/* ===== Карточка 2: логи ===== */
 function buildLogsCard(logs){
   const wrap = el('div');
   if (!Array.isArray(logs) || logs.length===0){
     wrap.append(row('Логи', 'Нет записей'));
     return card('Логи обработки', wrap);
   }
-  logs.forEach((entry, i)=>{
+  logs.forEach((entry)=>{
     // формат из Loki: entry.ts, entry.msg, entry.json, entry.labels
     const lab = entry.labels || {};
     const jsn = entry.json || {};
@@ -125,10 +141,10 @@ function buildLogsCard(logs){
 function ensureRoot(){
   let root = document.getElementById('tx-root');
   if (!root){
-    root = el('main', { id:'tx-root', class:'page' });
+    root = el('main', { id:'tx-root', class:'page tx-page' });
     const container = el('section', { class:'container', id:'tx-container', style:'display:flex; flex-direction:column; gap:20px;' });
     root.append(container);
-    document.body.innerHTML = '';  // если статическая страница пустая — рендерим всё сами
+    document.body.innerHTML = '';
     document.body.appendChild(root);
   }
   return document.getElementById('tx-container') || root;
@@ -138,7 +154,7 @@ async function init(){
   const txId = qs('tx_id');
   const container = ensureRoot();
 
-  // хлебные крошки/кнопка назад
+  // кнопка назад
   const back = el('div', { style:'margin-bottom:10px;' },
     el('button', { class:'btn', onclick:()=> history.back() }, '← Назад')
   );
@@ -151,7 +167,6 @@ async function init(){
 
   try {
     const data = await fetchTx(txId);
-    // data: { transaction: {...}, logs: [...] }
     const t = data.transaction || {};
     const logs = data.logs || [];
 
