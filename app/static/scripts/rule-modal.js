@@ -465,37 +465,34 @@ txBody?.addEventListener('click', (e) => {
   });
 })();
 
-/* ====== STATS v3: под таблицей (слева диаграмма, справа итоги), бары без скруглений ====== */
-(function setupStatsRow(){
+/* ====== STATS v4: 2x2 сетка (таблица, правила / диаграмма, итоги) ====== */
+(function setupStats2x2(){
   const API_BASE = '/api/v1';
   const POLL_MS  = 5000;
-  const ORDER    = ['processing','done','alerted','reviewed'];
 
-  // Удалим, если старые версии уже вставлены
+  // ключи -> русские подписи
+  const ORDER = [
+    ['processing','В обработке'],
+    ['done','Завершено'],
+    ['alerted','Сработали алерты'],
+    ['reviewed','Проверено']
+  ];
+
+  // убрать старые вставки
   document.querySelectorAll('.stats-row,.stats-chart-card,.rules-stats-card').forEach(n=>n.remove());
 
   const container = document.querySelector('.page__container') || document.querySelector('.container');
-  const tableCard = document.querySelector('.table-card');
-  const rulesCard = document.querySelector('.rules-card');
+  const tableCard = document.querySelector('.table-card');   // твоя основная таблица (первая)
+  const rulesCard = document.querySelector('.rules-card');   // блок правил (справа)
+
   if (!container || !tableCard || !rulesCard) return;
 
-  // Ряд под таблицей: занимает левую колонку сетки .container
-  const statsRow = document.createElement('section');
-  statsRow.className = 'stats-row';
-  statsRow.style.cssText = `
-    display: grid;
-    grid-template-columns: 2fr 1fr;   /* слева диаграмма, справа итоги */
-    gap: 20px;
-    grid-column: 1 / 2;               /* держим в ЛЕВОЙ колонке общей сетки */
-    margin-top: 20px;
-  `;
-
-  // Левая карточка: диаграмма
+  // левая НИЖНЯЯ — диаграмма
   const chartCard = document.createElement('article');
   chartCard.className = 'table-card stats-chart-card';
   chartCard.innerHTML = `
     <div class="table-header" style="display:flex;align-items:center;justify-content:space-between;">
-      <span>Статистика (за период)</span>
+      <span>Статистика за период</span>
       <span id="stats-total" style="color:var(--subtle);font-weight:500;font-size:14px;"></span>
     </div>
     <div class="stats-chart-body" style="padding:16px 18px 18px;">
@@ -504,7 +501,7 @@ txBody?.addEventListener('click', (e) => {
     </div>
   `;
 
-  // Правая карточка: итоги
+  // правая НИЖНЯЯ — итоги
   const totalsCard = document.createElement('article');
   totalsCard.className = 'table-card rules-stats-card';
   totalsCard.innerHTML = `
@@ -516,17 +513,21 @@ txBody?.addEventListener('click', (e) => {
     </div>
   `;
 
-  statsRow.append(chartCard, totalsCard);
+  // порядок DOM: таблица, правила, диаграмма, итоги
+  // (грид сам разложит: верхний ряд — первые два, нижний — следующие два)
+  if (rulesCard.nextSibling){
+    container.insertBefore(chartCard, rulesCard.nextSibling);
+  } else {
+    container.appendChild(chartCard);
+  }
+  container.appendChild(totalsCard);
 
-  // ВСТАВЛЯЕМ РОВНО ПОД ТАБЛИЦЕЙ (а правила остаются справа в своей колонке)
-  tableCard.insertAdjacentElement('afterend', statsRow);
-
-  // Бежевые цвета для столбцов (в тон вашей теме)
+  // бежевые цвета столбиков, прямые (без скруглений)
   const COLORS = {
-    processing: '#F0E6DC', // светло-бежевый
-    done:       '#E8DBCF', // бежевый
-    alerted:    '#E6D6C8', // акцентный бежевый
-    reviewed:   '#E1D2C3'  // дополнительный бежевый
+    processing: '#F0E6DC',
+    done:       '#E8DBCF',
+    alerted:    '#E6D6C8',
+    reviewed:   '#E1D2C3'
   };
 
   async function fetchStats(){
@@ -543,15 +544,15 @@ txBody?.addEventListener('click', (e) => {
     const labelsEl = chartCard.querySelector('#bars-labels');
     const totalEl  = chartCard.querySelector('#stats-total');
 
-    const vals  = ORDER.map(k => Number(stats?.[k] || 0));
+    const vals  = ORDER.map(([k]) => Number(stats?.[k] || 0));
     const max   = Math.max(1, ...vals);
     const total = Number(stats?.total ?? vals.reduce((a,b)=>a+b,0));
 
-    totalEl.textContent = `total: ${total}`;
+    totalEl.textContent = `итого: ${total}`;
     barsEl.innerHTML = '';
     labelsEl.innerHTML = '';
 
-    ORDER.forEach((key, i) => {
+    ORDER.forEach(([key, ru], i) => {
       const v = vals[i];
       const hPct = Math.round((v / max) * 100);
 
@@ -565,14 +566,14 @@ txBody?.addEventListener('click', (e) => {
         height: ${hPct}%;
         background: ${COLORS[key] || '#E8DBCF'};
         border: 1px solid var(--muted);
-        border-radius: 0;                 /* <- концЫ НЕ скруглённые */
+        border-radius: 0; /* без скруглений */
         box-shadow: inset 0 4px 10px rgba(0,0,0,.04);
         display:flex;align-items:flex-end;justify-content:center;
       `;
 
-      const valueTag = document.createElement('div');
-      valueTag.textContent = v;
-      valueTag.style.cssText = `
+      const tag = document.createElement('div');
+      tag.textContent = v;
+      tag.style.cssText = `
         margin:8px;
         padding:2px 8px;
         font-size:12px;
@@ -580,13 +581,13 @@ txBody?.addEventListener('click', (e) => {
         border:1px solid var(--muted);
         border-radius:8px;
       `;
-      if (hPct > 15 && v > 0) bar.appendChild(valueTag);
+      if (hPct > 15 && v > 0) bar.appendChild(tag);
 
       wrap.appendChild(bar);
       barsEl.appendChild(wrap);
 
       const lbl = document.createElement('div');
-      lbl.textContent = key;
+      lbl.textContent = ru;
       lbl.style.cssText = 'flex:1 1 0;text-align:center;';
       labelsEl.appendChild(lbl);
     });
@@ -595,10 +596,10 @@ txBody?.addEventListener('click', (e) => {
   function renderTotals(stats){
     const tb = totalsCard.querySelector('#rules-stats-tbody');
     tb.innerHTML = '';
-    [...ORDER, 'total'].forEach(k => {
+    ORDER.concat([['total','Итого']]).forEach(([k, ru]) => {
       const tr = document.createElement('tr');
       tr.innerHTML = `
-        <td style="padding:10px 0;border-bottom:1px solid var(--muted);color:var(--subtle);">${k}</td>
+        <td style="padding:10px 0;border-bottom:1px solid var(--muted);color:var(--subtle);">${ru}</td>
         <td style="padding:10px 0;border-bottom:1px solid var(--muted);text-align:right;font-weight:600;">${Number(stats?.[k]||0)}</td>
       `;
       tb.appendChild(tr);

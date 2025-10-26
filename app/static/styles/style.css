@@ -525,3 +525,23 @@ main.tx-page,
     grid-template-columns: 130px 1fr;
   }
 }
+
+/* ==== GRID для главной: 2 колонки, 2 строки ==== */
+.page__container{
+  display:grid;
+  grid-template-columns: 3fr 1fr; /* таблица левее, правила правее */
+  gap:25px;
+}
+
+/* карточки статистики — обычные грид-айтемы */
+.stats-chart-card,
+.rules-stats-card{
+  /* ничего особенного, просто как .table-card */
+}
+
+/* адаптив: одна колонка на узких экранах */
+@media (max-width: 980px){
+  .page__container{
+    grid-template-columns: 1fr;
+  }
+}
