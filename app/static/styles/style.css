@@ -545,3 +545,32 @@ main.tx-page,
     grid-template-columns: 1fr;
   }
 }
+
+/* ===== Пэйджер таблицы ===== */
+.tx-pager{
+  display:flex;
+  flex-wrap:wrap;
+  gap:6px;
+  border-top:1px solid var(--muted);
+  padding:10px 14px;
+  justify-content:center;
+  background: var(--card);
+}
+.tx-pg{
+  min-width:36px;
+  height:32px;
+  padding:0 8px;
+  border:1px solid var(--muted);
+  border-radius:8px;
+  background:var(--btn);
+  cursor:pointer;
+  font: inherit;
+}
+.tx-pg:hover{ background: var(--btn-hover); }
+.tx-pg.is-active{
+  background: var(--btn-hover);
+  border-color: var(--text);
+  font-weight: 600;
+}
+.tx-pg--arrow{ min-width:32px; }
+
