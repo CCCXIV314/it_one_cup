@@ -233,14 +233,20 @@ async function initRules(){
   }
 }
 
-/* ========= Транзакции (таблица) ========= */
-const TX_POLL_MS = 3000;
-const TX_LIMIT   = 10;
-let   txTimer    = null;
-let   txAbort    = null;
+/* ========= Транзакции (таблица) с пагинацией ========= */
+const TX_PAGE_SIZE   = 10;
+const TX_TOTAL_PAGES = 100; // как просил
+const TX_POLL_MS     = 3000;
 
-const txBody = document.getElementById('tx-body');
+let   txTimer   = null;
+let   txAbort   = null;
+let   txPage    = 1;
 
+const txBody  = document.getElementById('tx-body');
+const tableCardEl = document.querySelector('.table-card');
+let   txPagerEl = null;
+
+/* утилиты */
 function fmtAmount(v) {
   if (v == null || v === '') return '';
   const n = Number(v);
@@ -248,7 +254,7 @@ function fmtAmount(v) {
 }
 function safe(v){ return v == null ? '' : String(v); }
 
-// нормализация (берём status в последний столбец)
+/* нормализация входа (под твою таблицу) */
 function normalizeTx(raw) {
   const t = raw?.transaction ? raw.transaction : raw;
   const payload = t?.payload || {};
@@ -287,7 +293,6 @@ function normalizeTx(raw) {
 
 function txRowHTML(raw) {
   const tx = normalizeTx(raw);
-  // добавляем data-tx-id и класс для делегирования клика
   return `<tr class="tx-row" data-tx-id="${safe(tx.transaction_id)}">
     <td>${safe(tx.transaction_id)}</td>
     <td>${safe(tx.timestamp)}</td>
@@ -299,10 +304,13 @@ function txRowHTML(raw) {
   </tr>`;
 }
 
-async function fetchTransactions() {
+/* API: берём страницу через skip/limit */
+async function fetchTransactionsPage(page) {
   if (txAbort) txAbort.abort();
   txAbort = new AbortController();
-  const url = `${API_BASE}/transactions/?limit=${TX_LIMIT}`;
+
+  const skip = (page - 1) * TX_PAGE_SIZE;
+  const url = `${API_BASE}/transactions/?skip=${skip}&limit=${TX_PAGE_SIZE}`;
   const res = await fetch(url, { signal: txAbort.signal });
   if (!res.ok) {
     const text = await res.text().catch(()=> '');
@@ -311,6 +319,7 @@ async function fetchTransactions() {
   return res.json();
 }
 
+/* сортируем по timestamp (на всякий) */
 function sortByTimestampDesc(list) {
   return [...list].sort((a,b) => {
     const aN = normalizeTx(a);
@@ -321,38 +330,95 @@ function sortByTimestampDesc(list) {
   });
 }
 
-async function renderTransactionsOnce() {
+/* рендер одной страницы */
+async function renderTransactionsPage(page) {
   if (!txBody) return;
   try {
-    const raw = await fetchTransactions();
+    const raw = await fetchTransactionsPage(page);
     const list = Array.isArray(raw) ? raw : (Array.isArray(raw.items) ? raw.items : []);
-    const top = sortByTimestampDesc(list).slice(0, TX_LIMIT);
 
-    if (top.length === 0) {
+    const rows = sortByTimestampDesc(list);
+    if (rows.length === 0) {
       txBody.innerHTML = `<tr><td colspan="7" style="text-align:center; color: var(--subtle);">Нет данных</td></tr>`;
       return;
     }
-
-    txBody.innerHTML = top.map(txRowHTML).join('');
+    txBody.innerHTML = rows.map(txRowHTML).join('');
   } catch (e) {
     console.error('Transactions update failed:', e);
     txBody.innerHTML = `<tr><td colspan="7" style="text-align:center; color: var(--subtle);">Ошибка загрузки</td></tr>`;
   }
 }
 
+/* пэйджер */
+function buildPager() {
+  if (!tableCardEl) return;
+  // если уже есть — не пересоздаём
+  txPagerEl = tableCardEl.querySelector('.tx-pager');
+  if (!txPagerEl) {
+    txPagerEl = document.createElement('div');
+    txPagerEl.className = 'tx-pager';
+    txPagerEl.style.cssText = `
+      display:flex; flex-wrap:wrap; gap:6px;
+      border-top:1px solid var(--muted);
+      padding:10px 14px; justify-content:center;
+    `;
+    // вставляем пэйджер ПОСЛЕ таблицы
+    const wrap = tableCardEl.querySelector('.table-wrap');
+    (wrap?.parentNode || tableCardEl).appendChild(txPagerEl);
+  }
+  txPagerEl.innerHTML = '';
+
+  for (let i = 1; i <= TX_TOTAL_PAGES; i++) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = String(i);
+    btn.style.cssText = `
+      min-width:36px; height:32px;
+      padding:0 8px; cursor:pointer;
+      border:1px solid var(--muted); border-radius:8px;
+      background:${i===txPage ? 'var(--btn-hover)' : 'var(--btn)'};
+      color:${i===txPage ? 'var(--text)' : 'inherit'};
+    `;
+    btn.addEventListener('click', () => {
+      txPage = i;
+      renderTransactionsPage(txPage);
+      // подсветку обновим без пересборки всего — но проще перерисовать:
+      buildPager();
+    });
+    txPagerEl.appendChild(btn);
+  }
+}
+
+/* автообновление текущей страницы */
 function startTransactionsPolling() {
   stopTransactionsPolling();
-  renderTransactionsOnce();
-  txTimer = setInterval(renderTransactionsOnce, TX_POLL_MS);
+  renderTransactionsPage(txPage);
+  txTimer = setInterval(() => renderTransactionsPage(txPage), TX_POLL_MS);
 }
 function stopTransactionsPolling() {
   if (txTimer) { clearInterval(txTimer); txTimer = null; }
   if (txAbort) { txAbort.abort(); txAbort = null; }
 }
+
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') startTransactionsPolling();
   else stopTransactionsPolling();
 });
+
+/* клик по строке = переход в детали */
+txBody?.addEventListener('click', (e) => {
+  const tr = e.target.closest('tr.tx-row');
+  if (!tr) return;
+  const txId = tr.dataset.txId;
+  if (txId) window.location.href = `/api/v1/admin/transactions?tx_id=${encodeURIComponent(txId)}`;
+});
+
+/* инициализация таблицы + пэйджера */
+(function initTransactionsWithPager(){
+  buildPager();
+  startTransactionsPolling();
+})();
+
 
 /* ====== КЛИК ПО СТРОКЕ: Переход на страницу деталей ====== */
 txBody?.addEventListener('click', (e) => {
