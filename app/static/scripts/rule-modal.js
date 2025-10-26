@@ -102,7 +102,6 @@ function renderRules(){
   if (!rulesList) return;
   rulesList.innerHTML = [...RULES].sort((a,b)=>Number(a.id)-Number(b.id)).map(ruleItemHTML).join('\n');
 
-  // ограничим высоту примерно на 10 элементов
   const items = rulesList.querySelectorAll('.rule-item');
   const visible = Math.min(10, items.length);
   if (items.length){
@@ -229,13 +228,17 @@ async function initRules(){
   const POLL_MS = 3000;
 
   let page = 1;
-  let totalPages = 1;   // считаем точно по /transactions/stats
+  let totalPages = 1;   // от /transactions/stats (в серверном режиме) или от externalData (в клиентском)
   let timer = null;
   let abort = null;
 
   const body = document.getElementById('tx-body');
   const card = document.querySelector('.table-card');
   let pager = null;
+
+  // --- client override (для фильтров) ---
+  let externalData = null;   // массив нормализованных транзакций (вся таблица или отфильтрованная)
+  let allCache = null;       // кеш всех транзакций (для фильтров)
 
   function safe(v){ return v == null ? '' : String(v); }
   function fmtAmount(v){ if (v == null || v==='') return ''; const n = Number(v); return Number.isFinite(n) ? n.toFixed(2) : String(v); }
@@ -253,16 +256,16 @@ async function initRules(){
       status:         t?.status ?? raw?.status ?? (typeof r.alert !== 'undefined' ? (r.alert ? 'alert' : 'done') : ''),
     };
   }
-  function rowHTML(raw){
-    const tx = normalizeTx(raw);
-    return `<tr class="tx-row" data-tx-id="${safe(tx.transaction_id)}">
-      <td>${safe(tx.transaction_id)}</td>
-      <td>${safe(tx.timestamp)}</td>
-      <td>${safe(tx.sender_account)}</td>
-      <td>${safe(tx.receiver_account)}</td>
-      <td>${fmtAmount(tx.amount)}</td>
-      <td>${safe(tx.transaction_type)}</td>
-      <td>${safe(tx.status)}</td>
+  function rowHTML(tx){
+    const n = tx.transaction_id ? tx : normalizeTx(tx);
+    return `<tr class="tx-row" data-tx-id="${safe(n.transaction_id)}">
+      <td>${safe(n.transaction_id)}</td>
+      <td>${safe(n.timestamp)}</td>
+      <td>${safe(n.sender_account)}</td>
+      <td>${safe(n.receiver_account)}</td>
+      <td>${fmtAmount(n.amount)}</td>
+      <td>${safe(n.transaction_type)}</td>
+      <td>${safe(n.status)}</td>
     </tr>`;
   }
 
@@ -281,27 +284,50 @@ async function initRules(){
         const res = await fetch(url, { signal: abort.signal });
         if (!res.ok) throw new Error(res.statusText);
         const data = await res.json();
-        return Array.isArray(data) ? data
+        const items = Array.isArray(data) ? data
              : Array.isArray(data.items) ? data.items
              : Array.isArray(data.data) ? data.data
              : [];
+        return items.map(normalizeTx);
       }catch(e){ lastErr = e; }
     }
     throw lastErr || new Error('transactions fetch error');
   }
 
   async function fetchTotalPages(){
+    if (externalData){ // клиентский режим (фильтры)
+      totalPages = Math.max(1, Math.min(MAX_PAGES, Math.ceil(externalData.length / PAGE_SIZE)));
+      return;
+    }
     try{
       const res = await fetch(`${API}/transactions/stats`);
       if (!res.ok) return;
       const stats = await res.json();
       const total = Number(stats?.total || 0);
-      const pages = Math.max(1, Math.min(MAX_PAGES, Math.ceil(total / PAGE_SIZE)));
-      if (pages !== totalPages){
-        totalPages = pages;
-        renderPager();
+      totalPages = Math.max(1, Math.min(MAX_PAGES, Math.ceil(total / PAGE_SIZE)));
+      renderPager();
+    }catch(_){}
+  }
+
+  // подгрузка всех страниц (для фильтров)
+  async function prefetchAll(){
+    if (allCache) return allCache;
+    // узнаем сколько страниц на бэке
+    let pages = 1;
+    try{
+      const rs = await fetch(`${API}/transactions/stats`);
+      if (rs.ok){
+        const st = await rs.json();
+        pages = Math.max(1, Math.min(MAX_PAGES, Math.ceil(Number(st?.total||0) / PAGE_SIZE)));
       }
     }catch(_){}
+    const acc = [];
+    for (let p=1; p<=pages; p++){
+      const items = await fetchPage(p);
+      acc.push(...items);
+    }
+    allCache = acc; // нормализованные
+    return allCache;
   }
 
   function ensurePager(){
@@ -387,19 +413,27 @@ async function initRules(){
   }
 
   async function render(){
-    await fetchTotalPages();              // узнаём точное число страниц
+    await fetchTotalPages();
+
     try{
-      const arr = await fetchPage(page);  // рисуем текущую
-      body.innerHTML = arr.length
-        ? arr.map(rowHTML).join('')
+      let rows = [];
+      if (externalData){ // клиентский режим (фильтры)
+        const start = (page-1)*PAGE_SIZE;
+        rows = externalData.slice(start, start+PAGE_SIZE);
+      } else {
+        rows = await fetchPage(page);
+      }
+
+      body.innerHTML = rows.length
+        ? rows.map(rowHTML).join('')
         : `<tr><td colspan="7" style="text-align:center; color: var(--subtle);">Нет данных</td></tr>`;
+
       highlight();
-      // триггерим событие для фильтров — они сами подстроятся
-      document.dispatchEvent(new CustomEvent('tx:page-rendered'));
+      document.dispatchEvent(new CustomEvent('tx:page-rendered', { detail:{ source: externalData ? 'client' : 'server' } }));
     }catch(e){
       console.error(e);
       body.innerHTML = `<tr><td colspan="7" style="text-align:center; color: var(--subtle);">Ошибка загрузки</td></tr>`;
-      document.dispatchEvent(new CustomEvent('tx:page-rendered'));
+      document.dispatchEvent(new CustomEvent('tx:page-rendered', { detail:{ source: externalData ? 'client' : 'server' } }));
     }
   }
 
@@ -414,7 +448,7 @@ async function initRules(){
     stop();
     renderPager();
     render();
-    timer = setInterval(render, POLL_MS);
+    timer = setInterval(()=>{ if (!externalData) render(); }, POLL_MS); // в клиентском режиме не дёргаем сервер
   }
   function stop(){
     if (timer){ clearInterval(timer); timer=null; }
@@ -425,6 +459,26 @@ async function initRules(){
     if (document.visibilityState === 'visible') start();
     else stop();
   });
+
+  // Экспортируем небольшой API для фильтров
+  window.TxPager = {
+    get page(){ return page; },
+    goto,
+    getPageSize(){ return PAGE_SIZE; },
+    async prefetchAll(){ return await prefetchAll(); },
+    setExternalData(arr){
+      externalData = Array.isArray(arr) ? arr.slice() : null;
+      page = 1;
+      fetchTotalPages().then(()=>{ renderPager(); render(); });
+    },
+    clearExternalData(){
+      externalData = null;
+      page = 1;
+      allCache = null; // сбрасываем кеш, чтобы новые транзы подтянулись
+      fetchTotalPages().then(()=>{ renderPager(); render(); });
+    },
+    getAllCached(){ return allCache; }
+  };
 
   start();
 })();
@@ -506,7 +560,7 @@ async function initRules(){
 })();
 
 /* =================================================================
-   СТАТИСТИКА (диаграмма + итоги) — заметная разница 0 vs 2
+   СТАТИСТИКА (диаграмма + итоги)
 ================================================================= */
 (function setupStats(){
   const POLL_MS = 5000;
@@ -518,14 +572,12 @@ async function initRules(){
     ['reviewed','Проверено']
   ];
 
-  // чистим возможные старые вставки
   document.querySelectorAll('.stats-chart-card,.rules-stats-card').forEach(n=>n.remove());
 
   const container = document.querySelector('.page__container') || document.querySelector('.container');
   const rulesCard = document.querySelector('.rules-card');
   if (!container || !rulesCard) return;
 
-  // диаграмма (лево-низ)
   const chartCard = document.createElement('article');
   chartCard.className = 'table-card stats-chart-card';
   chartCard.innerHTML = `
@@ -537,7 +589,6 @@ async function initRules(){
       <div id="bars" style="display:flex;align-items:flex-end;gap:22px;height:220px;padding:8px 4px;"></div>
       <div id="bars-labels" style="display:flex;gap:22px;justify-content:space-between;margin-top:10px;font-size:13px;color:var(--subtle);"></div>
     </div>`;
-  // итоги (право-низ)
   const totalsCard = document.createElement('article');
   totalsCard.className = 'table-card rules-stats-card';
   totalsCard.innerHTML = `
@@ -576,9 +627,9 @@ async function initRules(){
     barsEl.innerHTML = '';
     labelsEl.innerHTML = '';
 
-    const areaHeight = 200; // полезная высота
-    const zeroPx     = 6;   // нулевой — тонкая полоска
-    const minNonZero = 34;  // любой ненулевой — минимум 34px (чётко выше нуля)
+    const areaHeight = 200;
+    const zeroPx     = 6;
+    const minNonZero = 34;
 
     ORDER.forEach(([key, ru], i)=>{
       const v = vals[i];
@@ -594,7 +645,7 @@ async function initRules(){
         height: ${hPx}px;
         background: ${COLORS[key] || '#E8DBCF'};
         border: 1px solid var(--muted);
-        border-radius: 0; /* без скруглений */
+        border-radius: 0;
         box-shadow: inset 0 4px 10px rgba(0,0,0,.04);
         display:flex;align-items:flex-end;justify-content:center;`;
 
@@ -649,7 +700,7 @@ async function initRules(){
 })();
 
 /* =================================================================
-   ССЫЛКА НА ЛОГИ (дублируем на случай, если хедер еще не модифицирован)
+   ССЫЛКА НА ЛОГИ (fallback)
 ================================================================= */
 (function addLogsLinkFallback(){
   const head = document.querySelector('.table-header#table-title') || document.querySelector('.table-header');
@@ -664,16 +715,7 @@ async function initRules(){
 })();
 
 /* =================================================================
-   СТАРТ
-================================================================= */
-(async function initPage(){
-  await initRules();
-  // tablePagerV2 уже стартует сам; этот вызов оставляем пустым, чтобы ничего не ломать.
-})();
-
-/* =================================================================
-   ===== ФИЛЬТРЫ (excel-style) для колонок 3..7 текущей страницы =====
-   — ничего в твоей логике не меняем: просто скрываем/показываем строки.
+   ФИЛЬТРЫ (excel-style) на ВСЮ ТАБЛИЦУ (все страницы)
 ================================================================= */
 (function installExcelLikeFilters(){
   const thead = document.querySelector('.table-card thead');
@@ -682,10 +724,24 @@ async function initRules(){
   if (thead.dataset.filtersInstalled === '1') return;
   thead.dataset.filtersInstalled = '1';
 
-  // активные фильтры: индекс колонки -> Set выбранных значений (null = все)
+  // активные фильтры по колонкам (2..6); null = без фильтра (все)
   const filters = { 2:null, 3:null, 4:null, 5:null, 6:null };
 
-  // кнопка в ячейку заголовка
+  // как отображаем значение поля (по нормализованной транзакции)
+  const fmtAmount = (v)=> v==null||v==='' ? '' : Number(v).toFixed(2);
+  function valueForCol(tx, idx){
+    if (!tx) return '';
+    switch(idx){
+      case 2: return tx.sender_account || '';
+      case 3: return tx.receiver_account || '';
+      case 4: return fmtAmount(tx.amount);
+      case 5: return tx.transaction_type || '';
+      case 6: return tx.status || '';
+      default: return '';
+    }
+  }
+
+  // кнопка + выпадашка
   function addButton(th, colIdx){
     const wrap = document.createElement('div');
     wrap.style.cssText = 'display:flex;align-items:center;justify-content:center;gap:6px;';
@@ -695,9 +751,7 @@ async function initRules(){
     wrap.appendChild(title);
 
     const btn = document.createElement('button');
-    btn.type='button';
-    btn.textContent='▾';
-    btn.title='Фильтр';
+    btn.type='button'; btn.textContent='▾'; btn.title='Фильтр';
     btn.style.cssText='border:1px solid var(--muted);background:var(--btn);border-radius:6px;padding:0 6px;height:22px;cursor:pointer;font-size:12px;';
     wrap.appendChild(btn);
 
@@ -706,41 +760,40 @@ async function initRules(){
     dd.style.cssText = `
       position:absolute; top:100%; left:50%; transform:translateX(-50%);
       z-index:1000; background:#fff; border:1px solid var(--muted); border-radius:10px;
-      box-shadow:0 10px 30px rgba(0,0,0,.1); padding:10px; min-width:220px; display:none;
-      max-height:260px; overflow:auto;`;
+      box-shadow:0 10px 30px rgba(0,0,0,.1); padding:10px; min-width:260px; display:none;
+      max-height:300px; overflow:auto;`;
     th.style.position='relative';
     th.appendChild(dd);
 
-    btn.addEventListener('click', (e)=>{
+    btn.addEventListener('click', async (e)=>{
       e.stopPropagation();
       closeAll();
-      buildDropdown(dd, colIdx);
+      await buildDropdown(dd, colIdx);
       dd.style.display='block';
     });
     document.addEventListener('click', ()=> dd.style.display='none', {capture:true});
 
     th.appendChild(wrap);
   }
-
   function closeAll(){ document.querySelectorAll('.flt-dd').forEach(d=> d.style.display='none'); }
 
-  function collectValues(colIdx){
+  // собираем уникальные значения ПО ВСЕЙ ТАБЛИЦЕ
+  async function collectDistinct(colIdx){
+    const all = await window.TxPager.prefetchAll(); // нормализованные
     const set = new Set();
     let hasEmpty=false;
-    tbody.querySelectorAll('tr').forEach(tr=>{
-      const td = tr.children[colIdx];
-      if (!td) return;
-      let val = (td.textContent || '').trim();
-      if (val === '') hasEmpty = true;
-      else set.add(val);
-    });
+    for (const tx of all){
+      const v = (valueForCol(tx, colIdx) || '').trim();
+      if (v === '') hasEmpty = true; else set.add(v);
+    }
     const arr = [...set].sort((a,b)=> String(a).localeCompare(String(b),'ru'));
     if (hasEmpty) arr.unshift('(Пустые)');
     return arr;
   }
 
-  function buildDropdown(dd, colIdx){
-    const allValues = collectValues(colIdx);
+  async function buildDropdown(dd, colIdx){
+    dd.innerHTML = `<div style="padding:8px 4px;color:var(--subtle);">Сканирую таблицу…</div>`;
+    const allValues = await collectDistinct(colIdx);
     const chosenSet = filters[colIdx]; // null === все
     dd.innerHTML='';
 
@@ -789,31 +842,47 @@ async function initRules(){
     });
   }
 
+  function filtersActive(){
+    return [2,3,4,5,6].some(i => filters[i] !== null);
+  }
+
   function applyFilters(){
-    const rows = tbody.querySelectorAll('tr');
-    rows.forEach(tr=>{
-      let ok = true;
+    if (!filtersActive()){
+      // возвращаемся к серверной пагинации
+      window.TxPager.clearExternalData();
+      return;
+    }
+    const all = window.TxPager.getAllCached();
+    if (!all){ return; } // подстрахуемся, но обычно уже есть
+
+    const filtered = all.filter(tx=>{
       for (const idx of [2,3,4,5,6]){
         const set = filters[idx];
         if (set === null) continue;
-        const td = tr.children[idx];
-        const raw = (td?.textContent || '').trim();
+        const raw = (valueForCol(tx, idx) || '').trim();
         const val = raw === '' ? '(Пустые)' : raw;
-        if (!set.has(val)){ ok = false; break; }
+        if (!set.has(val)) return false;
       }
-      tr.style.display = ok ? '' : 'none';
+      return true;
     });
+
+    window.TxPager.setExternalData(filtered);
   }
 
-  // вешаем кнопки на колонки 3..7 (индексы 2..6)
+  // ставим кнопки на колонки 3..7 (индексы 2..6)
   const ths = thead.querySelectorAll('th');
   ths.forEach((th, i)=>{ if (i>=2) addButton(th, i); });
 
-  // когда таблица перерисована пагинатором — пере-применяем активные фильтры
-  document.addEventListener('tx:page-rendered', applyFilters);
-
-  // плюс наблюдаем за прямыми изменениями tbody (на всякий)
-  const mo = new MutationObserver(()=> applyFilters());
-  mo.observe(tbody, { childList:true });
+  // если сервер перерисовал (пришли новые транзакции) — сбросим кеш,
+  // чтобы при следующем открытии фильтра подтянуть актуальные значения
+  document.addEventListener('tx:page-rendered', (e)=>{
+    if (e?.detail?.source === 'server'){
+      // кеш очищается внутри clearExternalData, но на всякий ещё:
+      // (когда фильтры не активны и таблица обновляется)
+      if (!filtersActive() && window.TxPager.getAllCached()){
+        // мягко сбросим кеш, чтобы в следующий раз пересобрать
+        try{ window.TxPager.clearExternalData(); }catch(_){}
+      }
+    }
+  });
 })();
-
