@@ -394,9 +394,12 @@ async function initRules(){
         ? arr.map(rowHTML).join('')
         : `<tr><td colspan="7" style="text-align:center; color: var(--subtle);">Нет данных</td></tr>`;
       highlight();
+      // триггерим событие для фильтров — они сами подстроятся
+      document.dispatchEvent(new CustomEvent('tx:page-rendered'));
     }catch(e){
       console.error(e);
       body.innerHTML = `<tr><td colspan="7" style="text-align:center; color: var(--subtle);">Ошибка загрузки</td></tr>`;
+      document.dispatchEvent(new CustomEvent('tx:page-rendered'));
     }
   }
 
@@ -665,9 +668,152 @@ async function initRules(){
 ================================================================= */
 (async function initPage(){
   await initRules();
-  startTransactions();
-  document.addEventListener('visibilitychange', ()=>{
-    if (document.visibilityState === 'visible') startTransactions();
-    else stopTransactions();
-  });
+  // tablePagerV2 уже стартует сам; этот вызов оставляем пустым, чтобы ничего не ломать.
 })();
+
+/* =================================================================
+   ===== ФИЛЬТРЫ (excel-style) для колонок 3..7 текущей страницы =====
+   — ничего в твоей логике не меняем: просто скрываем/показываем строки.
+================================================================= */
+(function installExcelLikeFilters(){
+  const thead = document.querySelector('.table-card thead');
+  const tbody = document.getElementById('tx-body');
+  if (!thead || !tbody) return;
+  if (thead.dataset.filtersInstalled === '1') return;
+  thead.dataset.filtersInstalled = '1';
+
+  // активные фильтры: индекс колонки -> Set выбранных значений (null = все)
+  const filters = { 2:null, 3:null, 4:null, 5:null, 6:null };
+
+  // кнопка в ячейку заголовка
+  function addButton(th, colIdx){
+    const wrap = document.createElement('div');
+    wrap.style.cssText = 'display:flex;align-items:center;justify-content:center;gap:6px;';
+    const title = document.createElement('span');
+    title.textContent = th.textContent.trim();
+    th.textContent = '';
+    wrap.appendChild(title);
+
+    const btn = document.createElement('button');
+    btn.type='button';
+    btn.textContent='▾';
+    btn.title='Фильтр';
+    btn.style.cssText='border:1px solid var(--muted);background:var(--btn);border-radius:6px;padding:0 6px;height:22px;cursor:pointer;font-size:12px;';
+    wrap.appendChild(btn);
+
+    const dd = document.createElement('div');
+    dd.className='flt-dd';
+    dd.style.cssText = `
+      position:absolute; top:100%; left:50%; transform:translateX(-50%);
+      z-index:1000; background:#fff; border:1px solid var(--muted); border-radius:10px;
+      box-shadow:0 10px 30px rgba(0,0,0,.1); padding:10px; min-width:220px; display:none;
+      max-height:260px; overflow:auto;`;
+    th.style.position='relative';
+    th.appendChild(dd);
+
+    btn.addEventListener('click', (e)=>{
+      e.stopPropagation();
+      closeAll();
+      buildDropdown(dd, colIdx);
+      dd.style.display='block';
+    });
+    document.addEventListener('click', ()=> dd.style.display='none', {capture:true});
+
+    th.appendChild(wrap);
+  }
+
+  function closeAll(){ document.querySelectorAll('.flt-dd').forEach(d=> d.style.display='none'); }
+
+  function collectValues(colIdx){
+    const set = new Set();
+    let hasEmpty=false;
+    tbody.querySelectorAll('tr').forEach(tr=>{
+      const td = tr.children[colIdx];
+      if (!td) return;
+      let val = (td.textContent || '').trim();
+      if (val === '') hasEmpty = true;
+      else set.add(val);
+    });
+    const arr = [...set].sort((a,b)=> String(a).localeCompare(String(b),'ru'));
+    if (hasEmpty) arr.unshift('(Пустые)');
+    return arr;
+  }
+
+  function buildDropdown(dd, colIdx){
+    const allValues = collectValues(colIdx);
+    const chosenSet = filters[colIdx]; // null === все
+    dd.innerHTML='';
+
+    const allRow = document.createElement('label');
+    allRow.style.cssText='display:flex;align-items:center;gap:8px;margin-bottom:8px;font-weight:600;';
+    const allCb = document.createElement('input'); allCb.type='checkbox';
+    allCb.checked = (chosenSet === null);
+    allRow.append(allCb, document.createTextNode('(Выделить все)'));
+    dd.appendChild(allRow);
+
+    const list = document.createElement('div');
+    list.style.cssText='display:flex;flex-direction:column;gap:6px;margin-bottom:10px;';
+    dd.appendChild(list);
+
+    const cbs = [];
+    allValues.forEach(v=>{
+      const row=document.createElement('label');
+      row.style.cssText='display:flex;align-items:center;gap:8px;';
+      const cb=document.createElement('input'); cb.type='checkbox'; cb.dataset.val=v;
+      cb.checked = (chosenSet === null) ? true : chosenSet.has(v);
+      row.append(cb, document.createTextNode(v));
+      list.appendChild(row);
+      cbs.push(cb);
+    });
+
+    allCb.addEventListener('change', ()=>{ cbs.forEach(cb => cb.checked = allCb.checked); });
+
+    const actions=document.createElement('div');
+    actions.style.cssText='display:flex;justify-content:flex-end;gap:8px;';
+    const reset=document.createElement('button'); reset.type='button'; reset.textContent='Сбросить'; reset.className='btn';
+    const apply=document.createElement('button'); apply.type='button'; apply.textContent='Применить'; apply.className='btn btn-primary';
+    actions.append(reset, apply);
+    dd.appendChild(actions);
+
+    reset.addEventListener('click', ()=>{
+      filters[colIdx] = null;
+      dd.style.display='none';
+      applyFilters();
+    });
+    apply.addEventListener('click', ()=>{
+      const picked = new Set(cbs.filter(cb=>cb.checked).map(cb=>cb.dataset.val));
+      if (picked.size === allValues.length) filters[colIdx] = null;
+      else filters[colIdx] = picked;
+      dd.style.display='none';
+      applyFilters();
+    });
+  }
+
+  function applyFilters(){
+    const rows = tbody.querySelectorAll('tr');
+    rows.forEach(tr=>{
+      let ok = true;
+      for (const idx of [2,3,4,5,6]){
+        const set = filters[idx];
+        if (set === null) continue;
+        const td = tr.children[idx];
+        const raw = (td?.textContent || '').trim();
+        const val = raw === '' ? '(Пустые)' : raw;
+        if (!set.has(val)){ ok = false; break; }
+      }
+      tr.style.display = ok ? '' : 'none';
+    });
+  }
+
+  // вешаем кнопки на колонки 3..7 (индексы 2..6)
+  const ths = thead.querySelectorAll('th');
+  ths.forEach((th, i)=>{ if (i>=2) addButton(th, i); });
+
+  // когда таблица перерисована пагинатором — пере-применяем активные фильтры
+  document.addEventListener('tx:page-rendered', applyFilters);
+
+  // плюс наблюдаем за прямыми изменениями tbody (на всякий)
+  const mo = new MutationObserver(()=> applyFilters());
+  mo.observe(tbody, { childList:true });
+})();
+
