@@ -7,8 +7,25 @@ import json
 from app.models.notification import Notification  # ORM model
 from app.schemas.notification import NotificationCreate  # pydantic schema
 
+from datetime import datetime
+
 async def create_notification(session: AsyncSession, notif: NotificationCreate) -> Notification:
-    db_notif = Notification(**notif.dict())
+    # Гарантируем корректные начальные поля для воркера: статус pending и ближайшее время попытки
+    payload = notif.dict()
+    # Проставим провайдера по каналу для наглядности
+    provider = payload.get("channel")
+    db_notif = Notification(
+        tx_id=payload.get("tx_id"),
+        provider=provider,
+        status="pending",
+        attempts=payload.get("attempts", 0) or 0,
+        last_error=None,
+        next_try_at=datetime.utcnow(),
+        chat_id=payload.get("target") if provider == "telegram" else None,
+        channel=payload.get("channel"),
+        target=payload.get("target"),
+        payload=payload.get("payload"),
+    )
     session.add(db_notif)
     await session.commit()
     await session.refresh(db_notif)

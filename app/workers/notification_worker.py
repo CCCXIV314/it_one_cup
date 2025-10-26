@@ -29,9 +29,42 @@ NOTIF_MAX_RETRIES = 5
 BACKOFF_BASE = 2.0
 
 async def _send_telegram(target: str, payload: dict):
-    # Telegram bot is disabled intentionally
-    logger.warning("Telegram notifications are disabled", extra={"target": target})
-    raise RuntimeError("Telegram bot disabled")
+    """
+    Отправка сообщения в Telegram через Bot API.
+    target: chat_id
+    payload: ожидается dict с ключом "message" (текст); если нет, сериализуем целиком.
+    """
+    if not TELEGRAM_API:
+        raise RuntimeError("TELEGRAM_BOT_TOKEN not configured")
+
+    text = None
+    if isinstance(payload, dict):
+        text = payload.get("message")
+    if not text:
+        try:
+            text = json.dumps(payload, ensure_ascii=False)
+        except Exception:
+            text = str(payload)
+
+    data = {
+        "chat_id": target,
+        "text": text,
+        "parse_mode": "HTML",
+        "disable_web_page_preview": True,
+    }
+
+    async with aiohttp.ClientSession() as sess:
+        async with sess.post(TELEGRAM_API, json=data, timeout=15) as resp:
+            body = await resp.text()
+            if resp.status >= 400:
+                raise RuntimeError(f"Telegram API error {resp.status}: {body}")
+            try:
+                res = await resp.json()
+                if not res.get("ok", False):
+                    raise RuntimeError(f"Telegram API not ok: {res}")
+            except Exception:
+                # Если не JSON — считаем успехом при 2xx
+                pass
 
 async def _send_webhook(target: str, payload: dict):
     async with aiohttp.ClientSession() as sess:
@@ -62,20 +95,20 @@ async def process_one_notification(session, notif):
 
         # Отправляем уведомление через соответствующий сервис
         if notif.channel == "telegram":
-            await _send_telegram(str(notif.target), notif.payload.get("message", "Alert"))
+            await _send_telegram(str(notif.target), notif.payload)
         elif notif.channel == "webhook":
             await _send_webhook(str(notif.target), notif.payload)
         else:
             raise ValueError(f"Unknown notification channel: {notif.channel}")
 
         # Помечаем как успешно отправленное
-        await mark_notification_sent(session, notif.id)
-        
-        # Обновляем метрики
         duration = time.time() - start
+        await mark_notification_sent(session, notif.id, delivery_latency_ms=int(duration * 1000))
+
+        # Обновляем метрики
         notif_sent.inc()
         notif_latency.observe(duration)
-        
+
         logger.info(
             "Notification processed successfully",
             extra={
@@ -85,16 +118,22 @@ async def process_one_notification(session, notif):
                 "duration": duration
             }
         )
-        
+
     except Exception as e:
-        attempts += 1
+        # Для известных необратимых ошибок Telegram (403 Forbidden: bot was blocked by the user)
+        # не делаем повторных попыток и сразу помечаем как failed
+        err_str = str(e) if e else ""
+        if "403" in err_str or "Forbidden" in err_str:
+            attempts = 5  # достигнем порога, чтобы пометить failed без ретраев
+        else:
+            attempts += 1
         logger.error(
             "Failed to process notification",
             extra={
                 "notif_id": notif.id,
                 "tx_id": notif.tx_id,
                 "channel": getattr(notif, 'channel', 'unknown'),
-                "error": str(e),
+                "error": err_str,
                 "attempts": attempts
             }
         )
@@ -114,11 +153,9 @@ async def notification_loop(poll_interval: float = 1.0):
         try:
             async with AsyncSessionLocal() as session:
                 rows = await fetch_pending_notifications(session, limit=20)
-                tasks = []
                 for r in rows:
-                    tasks.append(asyncio.create_task(process_one_notification(session, r)))
-                if tasks:
-                    await asyncio.gather(*tasks)
+                    # Обрабатываем последовательно, чтобы избежать гонок в одной сессии
+                    await process_one_notification(session, r)
         except Exception as e:
             logger.exception("Notification loop error: %s", e)
         await asyncio.sleep(poll_interval)

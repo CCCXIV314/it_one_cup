@@ -12,8 +12,8 @@ from app.api import logs, metrics, stream, export
 from app.core.database import AsyncSessionLocal, engine, Base
 from app.utils.metrics_middleware import metrics_middleware  # your middleware
 from app.core.config import settings
-from app.services.rules_engine import RulesEngine
 from app.services.rules_reload import RulesReloader
+from app.services.rules_engine import RulesEngine
 from app.utils.logger import logger
 # workers
 from app.workers.transaction_worker import start_transaction_worker
@@ -89,6 +89,7 @@ async def on_startup():
                     "ALTER TABLE notifications ADD COLUMN IF NOT EXISTS chat_id VARCHAR",
                     "ALTER TABLE notifications ADD COLUMN IF NOT EXISTS channel VARCHAR",
                     "ALTER TABLE notifications ADD COLUMN IF NOT EXISTS target VARCHAR",
+                    "ALTER TABLE notifications ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ",
                     "ALTER TABLE notifications ADD COLUMN IF NOT EXISTS payload JSONB",
                 ]
                 for stmt in alter_statements:
