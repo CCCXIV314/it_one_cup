@@ -28,7 +28,7 @@ class RuleUpdate(BaseModel):
         return v
 
     class Config:
-        orm_mode = True
+        from_attributes = True
 
 class RuleResponse(BaseModel):
     id: int
@@ -39,4 +39,4 @@ class RuleResponse(BaseModel):
     priority: int
 
     class Config:
-        orm_mode = True
+        from_attributes = True

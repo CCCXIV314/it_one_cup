@@ -11,6 +11,9 @@ class Settings(BaseSettings):
     STREAM_KEY: str = "transactions:stream"
     STREAM_GROUP: str = "transactions:workers"
     STREAM_CONSUMER_PREFIX: str = "consumer"
+    # Redis transaction queue settings
+    REDIS_MAXLEN: int = 10000  # Максимальная длина очереди
+    REDIS_TTL_SECONDS: int = 259200  # TTL 3 дня (3 * 24 * 60 * 60)
     # Logging/metrics backends
     LOKI_BASE_URL: str
     PROM_BASE_URL: str

@@ -5,7 +5,7 @@ from typing import AsyncGenerator
 from .config import settings
 import os
 
-DATABASE_URL = os.getenv("POSTGRES_URL")
+DATABASE_URL = os.getenv("POSTGRES_URL") or settings.POSTGRES_URL
 
 engine = create_async_engine(DATABASE_URL, echo=False, future=True, pool_pre_ping=True)
 AsyncSessionLocal = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)

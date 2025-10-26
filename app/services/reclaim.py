@@ -14,15 +14,17 @@ REDIS = redis.from_url(getattr(settings, "REDIS_URL", "redis://localhost:6379"),
 STREAM_KEY = getattr(settings, "STREAM_KEY", "transactions:stream")
 INSTREAM_SET = "transactions:in_stream"
 MAXLEN = getattr(settings, "REDIS_MAXLEN", 10000)
+TTL_SECONDS = getattr(settings, "REDIS_TTL_SECONDS", 259200)  # 3 дня
 
-# Lua script same as ingestion: atomically xadd + sadd only if not in set
+# Lua script same as ingestion: atomically xadd + sadd only if not in set, with MAXLEN and TTL
 RE_ENQUEUE_LUA = """
 local in_set = redis.call('SISMEMBER', KEYS[2], ARGV[1])
 if in_set == 1 then
     return 0
 else
-    redis.call('XADD', KEYS[1], '*', 'tx_id', ARGV[1], 'correlation_id', ARGV[2], 'payload', ARGV[3])
+    redis.call('XADD', KEYS[1], 'MAXLEN', '~', ARGV[4], '*', 'tx_id', ARGV[1], 'correlation_id', ARGV[2], 'payload', ARGV[3])
     redis.call('SADD', KEYS[2], ARGV[1])
+    redis.call('EXPIRE', KEYS[2], ARGV[5])
     return 1
 end
 """
@@ -45,7 +47,7 @@ async def reclaim_queued(db: AsyncSession, processing_ttl_seconds: int = 60):
             try:
                 payload = json.dumps(tx.payload if tx.payload is not None else {}, default=str)
                 correlation_id = tx.correlation_id or ""
-                await REDIS.eval(RE_ENQUEUE_LUA, 2, STREAM_KEY, INSTREAM_SET, tx.tx_id, correlation_id, payload)
+                await REDIS.eval(RE_ENQUEUE_LUA, 2, STREAM_KEY, INSTREAM_SET, tx.tx_id, correlation_id, payload, str(MAXLEN), str(TTL_SECONDS))
                 logger.info("Re-enqueued stuck processing transaction", extra={"tx_id": tx.tx_id})
                 # Optionally mark processing_started_at reset so it won't be re-picked immediately
                 stmt = update(Transaction).where(Transaction.tx_id == tx.tx_id).values(processing_started_at=None, updated_at=datetime.utcnow())
@@ -63,7 +65,7 @@ async def reclaim_queued(db: AsyncSession, processing_ttl_seconds: int = 60):
                 if not existed:
                     payload = json.dumps(tx.payload if tx.payload is not None else {}, default=str)
                     correlation_id = tx.correlation_id or ""
-                    await REDIS.eval(RE_ENQUEUE_LUA, 2, STREAM_KEY, INSTREAM_SET, tx.tx_id, correlation_id, payload)
+                    await REDIS.eval(RE_ENQUEUE_LUA, 2, STREAM_KEY, INSTREAM_SET, tx.tx_id, correlation_id, payload, str(MAXLEN), str(TTL_SECONDS))
                     logger.info("Re-enqueued queued transaction missing from redis set", extra={"tx_id": tx.tx_id})
             except Exception as e:
                 logger.exception("Failed to re-enqueue queued transaction", extra={"tx_id": tx.tx_id, "err": str(e)})

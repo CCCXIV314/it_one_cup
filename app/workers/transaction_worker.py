@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal
 from app.services.rules_engine import RulesEngine  # assumes async apply method
+from app.services.ingestion import ensure_stream_ttl
 from app.crud.transaction import upsert_transaction_result, create_transaction, update_status
 from app.crud.notification import create_notification
 from prometheus_client import Counter, Histogram
@@ -43,6 +44,7 @@ class StreamWorker:
 
     async def start(self):
         await self.ensure_group()
+        await ensure_stream_ttl()  # Устанавливаем TTL для Redis stream
         self._reclaim_task = asyncio.create_task(self._reclaim_loop())
         await self._consume_loop()
 

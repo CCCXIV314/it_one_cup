@@ -70,8 +70,16 @@ async def on_startup():
         # чтобы не обращаться к закрытому соединению
         async with engine.begin() as conn:
             # checkfirst=True предотвращает попытку CREATE если объект уже существует
-            await conn.run_sync(Base.metadata.create_all, checkfirst=True)
-            logger.info("Database metadata checked/created (checkfirst=True).")
+            try:
+                await conn.run_sync(Base.metadata.create_all, checkfirst=True)
+                logger.info("Database metadata checked/created (checkfirst=True).")
+            except Exception as create_err:
+                # Проверяем, если это ошибка дублирования последовательности
+                if "metrics_id_seq" in str(create_err) and "already exists" in str(create_err):
+                    logger.warning("Metrics sequence already exists, continuing startup")
+                else:
+                    # Если это другая ошибка, перебрасываем её
+                    raise create_err
 
             # Ensure notifications table has all required columns (idempotent)
             try:
