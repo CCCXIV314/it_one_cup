@@ -465,143 +465,136 @@ txBody?.addEventListener('click', (e) => {
   });
 })();
 
-/* ====== STATS: бар-чарт под таблицей + таблица под правилами ====== */
-(function setupStats(){
+/* ====== STATS v2: отдельные карточки + бежевые бары ====== */
+(function setupStatsV2(){
   const API_BASE = '/api/v1';
   const POLL_MS = 5000;
-  const ORDER = ['processing','done','alerted','reviewed']; // порядок на графике и в таблице
+  const ORDER = ['processing','done','alerted','reviewed'];
 
-  // 1) DOM точки
-  const tableCard = document.querySelector('.table-card');
-  const rulesCard = document.querySelector('.rules-card');
+  // Уберём старые, если уже вставляли
+  document.querySelectorAll('.stats-chart-card,.rules-stats-card').forEach(n=>n.remove());
+
+  const tableCard = document.querySelector('.table-card');   // левая колонка (таблица)
+  const rulesCard = document.querySelector('.rules-card');   // правая колонка (правила)
   if (!tableCard || !rulesCard) return;
 
-  // 2) Вставим контейнер под таблицей (внутрь карточки)
-  const chartWrap = document.createElement('div');
-  chartWrap.className = 'stats-chart-wrap';
-  chartWrap.innerHTML = `
-    <div class="stats-chart-head" style="display:flex;justify-content:space-between;align-items:center;padding:10px 16px;border-top:1px solid var(--muted);">
-      <div style="font-weight:600;">Статистика</div>
-      <div id="stats-total" style="color:var(--subtle);font-size:13px;"></div>
+  /* ---- 1) Отдельная карточка-диаграмма ПОД таблицей ---- */
+  const chartCard = document.createElement('article');
+  chartCard.className = 'table-card stats-chart-card';
+  chartCard.style.marginTop = '20px';
+  chartCard.innerHTML = `
+    <div class="table-header" style="display:flex;align-items:center;justify-content:space-between;">
+      <span>Статистика (за период)</span>
+      <span id="stats-total" style="color:var(--subtle);font-weight:500;font-size:14px;"></span>
     </div>
-    <div class="stats-chart-body" style="padding:12px 16px 18px;">
-      <div id="bars" style="display:flex;align-items:flex-end;gap:16px;height:180px;"></div>
-      <div id="bars-labels" style="display:flex;justify-content:space-between;gap:16px;margin-top:8px;font-size:13px;color:var(--subtle);"></div>
+    <div class="stats-chart-body" style="padding:16px 18px 18px;">
+      <div id="bars" style="display:flex;align-items:flex-end;gap:18px;height:200px;padding:8px 4px;"></div>
+      <div id="bars-labels" style="display:flex;gap:18px;justify-content:space-between;margin-top:10px;font-size:13px;color:var(--subtle);"></div>
     </div>
   `;
-  // вставляем сразу ПОСЛЕ .table-wrap
-  const tableWrap = tableCard.querySelector('.table-wrap');
-  (tableWrap?.parentNode || tableCard).insertBefore(chartWrap, tableWrap?.nextSibling || null);
+  // Вставляем после всей карточки таблицы, как отдельный блок
+  tableCard.insertAdjacentElement('afterend', chartCard);
 
-  // 3) Вставим таблицу под правилами (вниз .rules-card)
-  const statsBox = document.createElement('div');
-  statsBox.className = 'rules-stats-box';
-  statsBox.innerHTML = `
-    <div style="margin-top:12px;border-top:1px solid var(--muted);padding-top:12px;font-weight:600;">Итоги</div>
-    <table style="width:100%;border-collapse:collapse;font-size:14px;margin-top:8px;">
-      <tbody id="rules-stats-tbody"></tbody>
-    </table>
+  /* ---- 2) Отдельная карточка-итоги ПОД правилами ---- */
+  const rulesStats = document.createElement('article');
+  rulesStats.className = 'table-card rules-stats-card';
+  rulesStats.style.marginTop = '20px';
+  rulesStats.innerHTML = `
+    <div class="table-header">Итоги</div>
+    <div style="padding:12px 16px;">
+      <table style="width:100%;border-collapse:collapse;font-size:14px;">
+        <tbody id="rules-stats-tbody"></tbody>
+      </table>
+    </div>
   `;
-  rulesCard.appendChild(statsBox);
+  rulesCard.insertAdjacentElement('afterend', rulesStats);
 
-  // 4) Небольшие "цвета" для баров
+  /* ---- Цвета баров: бежевые оттенки ---- */
   const COLORS = {
-    processing: '#a78bfa', // фиолетовый
-    done:       '#68d391', // зелёный
-    alerted:    '#f6ad55', // оранжевый
-    reviewed:   '#63b3ed'  // синий
+    processing: '#F0E6DC', // светло-бежевый (var(--btn) близко)
+    done:       '#E8DBCF', // немного темнее (var(--btn-hover) близко)
+    alerted:    '#E6D6C8', // акцентный бежевый (var(--accent) близко)
+    reviewed:   '#E1D2C3'  // дополнительный бежевый
   };
 
-  // 5) API
   async function fetchStats(){
     const res = await fetch(`${API_BASE}/transactions/stats`);
-    if (!res.ok) {
+    if (!res.ok){
       const t = await res.text().catch(()=> '');
       throw new Error(`${res.status} ${res.statusText}: ${t}`);
     }
     return res.json();
   }
 
-  // 6) Рендер бары
   function renderBars(stats){
-    const barsEl = chartWrap.querySelector('#bars');
-    const labelsEl = chartWrap.querySelector('#bars-labels');
-    const totalEl = chartWrap.querySelector('#stats-total');
+    const barsEl   = chartCard.querySelector('#bars');
+    const labelsEl = chartCard.querySelector('#bars-labels');
+    const totalEl  = chartCard.querySelector('#stats-total');
 
     const vals = ORDER.map(k => Number(stats?.[k] || 0));
-    const max = Math.max(1, ...vals);         // чтобы не делить на 0
+    const max = Math.max(1, ...vals);
     const total = Number(stats?.total ?? vals.reduce((a,b)=>a+b,0));
 
     totalEl.textContent = `total: ${total}`;
 
-    // очистим
     barsEl.innerHTML = '';
     labelsEl.innerHTML = '';
 
     ORDER.forEach((key, i) => {
       const v = vals[i];
-      const hPct = Math.round((v / max) * 100);   // высота от контейнера
-      const bar = document.createElement('div');
-      bar.setAttribute('title', `${key}: ${v}`);
-      bar.style.cssText = `
-        flex:1 1 0; 
-        display:flex; 
-        align-items:flex-end; 
-        justify-content:center;
-      `;
-      const stick = document.createElement('div');
-      stick.style.cssText = `
-        width: 100%;
-        max-width: 56px;
-        height: ${hPct}%;
-        background: ${COLORS[key] || 'var(--accent)'};
-        border: 1px solid var(--muted);
-        border-bottom-left-radius: 8px;
-        border-bottom-right-radius: 8px;
-        box-shadow: 0 3px 10px rgba(0,0,0,.06) inset;
-        display:flex;
-        align-items:flex-end;
-        justify-content:center;
-        color:#1a202c;
-        font-size:12px;
-      `;
-      const val = document.createElement('div');
-      val.textContent = v;
-      val.style.cssText = `
-        background: rgba(255,255,255,.85);
-        border:1px solid var(--muted);
-        border-radius:6px;
-        padding:2px 6px;
-        margin: 6px;
-      `;
-      // показываем значение только если столбец заметен
-      if (hPct > 12 && v > 0) stick.appendChild(val);
+      const hPct = Math.round((v / max) * 100);
 
-      bar.appendChild(stick);
-      barsEl.appendChild(bar);
+      const colWrap = document.createElement('div');
+      colWrap.style.cssText = 'flex:1 1 0;display:flex;align-items:flex-end;justify-content:center;';
+
+      const col = document.createElement('div');
+      col.style.cssText = `
+        width: 100%;
+        max-width: 64px;
+        height: ${hPct}%;
+        background: ${COLORS[key] || '#E8DBCF'};
+        border: 1px solid var(--muted);
+        border-bottom-left-radius: 10px;
+        border-bottom-right-radius: 10px;
+        box-shadow: inset 0 4px 10px rgba(0,0,0,.04);
+        display:flex;align-items:flex-end;justify-content:center;
+      `;
+
+      const badge = document.createElement('div');
+      badge.textContent = v;
+      badge.style.cssText = `
+        margin:8px;
+        padding:2px 8px;
+        font-size:12px;
+        background:#fff;
+        border:1px solid var(--muted);
+        border-radius:8px;
+      `;
+      if (hPct > 15 && v > 0) col.appendChild(badge);
+
+      colWrap.appendChild(col);
+      barsEl.appendChild(colWrap);
 
       const lbl = document.createElement('div');
       lbl.textContent = key;
-      lbl.style.cssText = 'flex:1 1 0; text-align:center;';
+      lbl.style.cssText = 'flex:1 1 0;text-align:center;';
       labelsEl.appendChild(lbl);
     });
   }
 
-  // 7) Рендер таблицы справа
   function renderStatsTable(stats){
-    const tb = statsBox.querySelector('#rules-stats-tbody');
+    const tb = rulesStats.querySelector('#rules-stats-tbody');
     tb.innerHTML = '';
-    ORDER.concat('total').forEach(k => {
+    [...ORDER, 'total'].forEach(k => {
       const tr = document.createElement('tr');
       tr.innerHTML = `
-        <td style="padding:8px 0;border-bottom:1px solid var(--muted);color:var(--subtle);">${k}</td>
-        <td style="padding:8px 0;border-bottom:1px solid var(--muted);text-align:right;">${Number(stats?.[k]||0)}</td>
+        <td style="padding:10px 0;border-bottom:1px solid var(--muted);color:var(--subtle);">${k}</td>
+        <td style="padding:10px 0;border-bottom:1px solid var(--muted);text-align:right;font-weight:600;">${Number(stats?.[k]||0)}</td>
       `;
       tb.appendChild(tr);
     });
   }
 
-  // 8) Один проход
   async function updateOnce(){
     try{
       const stats = await fetchStats();
@@ -612,10 +605,9 @@ txBody?.addEventListener('click', (e) => {
     }
   }
 
-  // 9) Пуллинг
-  let timer = null;
-  function start(){ stop(); updateOnce(); timer = setInterval(updateOnce, POLL_MS); }
-  function stop(){ if (timer) { clearInterval(timer); timer = null; } }
+  let timer=null;
+  function start(){ stop(); updateOnce(); timer=setInterval(updateOnce, POLL_MS); }
+  function stop(){ if (timer){ clearInterval(timer); timer=null; } }
 
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') start();
