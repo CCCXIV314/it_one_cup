@@ -33,7 +33,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-logger.info("Graylog test message from worker")
+# logger.info("Graylog test message from worker")
 
 # Register metrics middleware
 app.middleware("http")(metrics_middleware)
@@ -134,8 +134,11 @@ async def on_startup():
     asyncio.create_task(start_transaction_worker(rules_engine))
     asyncio.create_task(start_notification_worker())
     
-    # 7) стартуем Telegram бота
-    asyncio.create_task(start_telegram_bot())
+    # 7) стартуем Telegram бота только в главном процессе (worker_id = 0)
+    import os
+    worker_id = os.getenv("WORKER_ID", "0")
+    if worker_id == "0":
+        asyncio.create_task(start_telegram_bot())
 
 @app.on_event("shutdown")
 async def on_shutdown():

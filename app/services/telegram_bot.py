@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import os
 from datetime import datetime
 from typing import Optional, List
 
@@ -259,26 +260,58 @@ class TelegramBot:
 
 # Глобальный экземпляр бота
 telegram_bot: Optional[TelegramBot] = None
+telegram_bot_failed: bool = False
 
 async def get_bot() -> Optional[TelegramBot]:
     """Получить экземпляр бота"""
-    global telegram_bot
+    global telegram_bot, telegram_bot_failed
+    if telegram_bot_failed:
+        return None
     if not telegram_bot and settings.TELEGRAM_BOT_TOKEN:
         telegram_bot = TelegramBot(settings.TELEGRAM_BOT_TOKEN)
     return telegram_bot
 
 async def start_telegram_bot():
     """Запустить Telegram бота"""
-    if not settings.TELEGRAM_BOT_TOKEN:
-        logger.warning("TELEGRAM_BOT_TOKEN not configured, bot disabled")
+    global telegram_bot_failed
+    
+    if telegram_bot_failed:
+        return  # Уже пытались, не работает
+    
+    # Проверяем, не запущен ли уже другой экземпляр
+    lock_file = "/tmp/telegram_bot.lock"
+    if os.path.exists(lock_file):
+        logger.info("Telegram bot already running in another process")
         return
+    
+    try:
+        # Создаем lock файл
+        with open(lock_file, "w") as f:
+            f.write(str(os.getpid()))
         
-    bot = await get_bot()
-    if bot:
-        try:
-            await bot.start_polling()
-        except Exception as e:
-            logger.error(f"Telegram bot failed: {e}")
+        if not settings.TELEGRAM_BOT_TOKEN:
+            logger.warning("TELEGRAM_BOT_TOKEN not configured, bot disabled")
+            return
+            
+        bot = await get_bot()
+        if bot:
+            try:
+                await bot.start_polling()
+            except Exception as e:
+                # Логируем ошибку только один раз, чтобы не засорять логи
+                if "Cannot connect to host api.telegram.org" in str(e) or "Temporary failure in name resolution" in str(e):
+                    logger.warning("Telegram bot disabled due to network connectivity issues (DNS/firewall)")
+                elif "Conflict: terminated by other getUpdates request" in str(e):
+                    logger.warning("Telegram bot conflict - another instance is running")
+                else:
+                    logger.error(f"Telegram bot failed: {e}")
+                # Отключаем бота глобально при сетевых проблемах
+                telegram_bot_failed = True
+                telegram_bot = None
+    finally:
+        # Удаляем lock файл
+        if os.path.exists(lock_file):
+            os.remove(lock_file)
 
 async def send_telegram_alert(chat_id: str, message: str) -> bool:
     """Отправить уведомление через Telegram"""
