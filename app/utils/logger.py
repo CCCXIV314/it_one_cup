@@ -73,3 +73,15 @@ logger.info(
         "handlers": ["file", "console"]
     }
 )
+
+# Подключаем access-логи Uvicorn к нашему файловому JSON-логеру,
+# чтобы Promtail (job=app) тоже их собирал в Loki
+try:
+    uvicorn_access_logger = logging.getLogger("uvicorn.access")
+    # Избежим дублирования одинаковых handler-ов
+    has_file = any(isinstance(h, RotatingFileHandler) and getattr(h, 'baseFilename', None) == str(LOG_FILE) for h in uvicorn_access_logger.handlers)
+    if not has_file:
+        uvicorn_access_logger.addHandler(file_handler)
+    uvicorn_access_logger.setLevel(logging.INFO)
+except Exception:
+    pass

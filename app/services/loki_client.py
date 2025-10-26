@@ -39,8 +39,7 @@ class LokiClient:
             params["start"] = _ns_from_ms(start)
         if end:
             params["end"] = _ns_from_ms(end)
-        if cursor:
-            params["cursor"] = cursor
+        # Loki v1/query_range не поддерживает cursor; оставлено для обратной совместимости, но не используется
 
         url = f"{self.base}/loki/api/v1/query_range"
         r = await self._client.get(url, params=params)
@@ -48,6 +47,7 @@ class LokiClient:
         payload = r.json()
 
         logs: List[Dict[str, Any]] = []
+        max_ts_ns: Optional[int] = None
         # Compatible parse for "streams" result
         data = payload.get("data", {})
         for stream in data.get("result", []):
@@ -55,21 +55,25 @@ class LokiClient:
             for value in stream.get("values", []):
                 ts_ns, line = value  # ts as string nanoseconds; line string
                 try:
-                    ts_ms = int(ts_ns) // 1_000_000
+                    ts_ns_int = int(ts_ns)
+                    ts_ms = ts_ns_int // 1_000_000
                 except Exception:
+                    ts_ns_int = int(time.time() * 1_000_000_000)
                     ts_ms = int(time.time() * 1000)
                 parsed = try_parse_json(line)
+                if max_ts_ns is None or ts_ns_int > max_ts_ns:
+                    max_ts_ns = ts_ns_int
                 logs.append({
                     "ts": ts_ms,
+                    "ts_ns": ts_ns_int,
                     "msg": line,
                     "json": parsed,
                     "labels": labels
                 })
 
-        # Loki 'data' may contain 'result' etc. Cursor handling depends on Loki version.
-        # Return raw payload cursor if present; otherwise return None.
-        next_cursor = payload.get("data", {}).get("result", None)
-        return {"logs": logs, "cursor": next_cursor, "raw": payload}
+        # Вычислим следующий старт в наносекундах (последняя полученная запись + 1 нс)
+        next_start_ns = max_ts_ns + 1 if max_ts_ns is not None else None
+        return {"logs": logs, "next_start_ns": next_start_ns, "raw": payload}
 
     async def label_values(self, label: str) -> List[str]:
         url = f"{self.base}/loki/api/v1/label/{label}/values"

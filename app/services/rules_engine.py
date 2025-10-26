@@ -377,6 +377,15 @@ class RulesEngine:
             feature_names_path = cfg.get("feature_names_path")
             threshold = float(cfg.get("threshold", 0.5))
             
+            # Разрешаем пути до локальных артефактов по умолчанию
+            # Фактическое расположение моделей: app/local_artefact/ml_model.joblib и model_feature_names.joblib
+            artefacts_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "local_artefact"))
+            if not model_path or not os.path.isabs(model_path):
+                # Если путь пустой или относительный — резолвим в app/local_artefact
+                model_path = os.path.join(artefacts_dir, model_path or "ml_model.joblib")
+            if not feature_names_path or not os.path.isabs(feature_names_path):
+                feature_names_path = os.path.join(artefacts_dir, feature_names_path or "model_feature_names.joblib")
+
             if not model_path:
                 return None
             
