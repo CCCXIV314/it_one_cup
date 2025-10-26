@@ -465,41 +465,49 @@ txBody?.addEventListener('click', (e) => {
   });
 })();
 
-/* ====== STATS v2: отдельные карточки + бежевые бары ====== */
-(function setupStatsV2(){
+/* ====== STATS v3: под таблицей (слева диаграмма, справа итоги), бары без скруглений ====== */
+(function setupStatsRow(){
   const API_BASE = '/api/v1';
-  const POLL_MS = 5000;
-  const ORDER = ['processing','done','alerted','reviewed'];
+  const POLL_MS  = 5000;
+  const ORDER    = ['processing','done','alerted','reviewed'];
 
-  // Уберём старые, если уже вставляли
-  document.querySelectorAll('.stats-chart-card,.rules-stats-card').forEach(n=>n.remove());
+  // Удалим, если старые версии уже вставлены
+  document.querySelectorAll('.stats-row,.stats-chart-card,.rules-stats-card').forEach(n=>n.remove());
 
-  const tableCard = document.querySelector('.table-card');   // левая колонка (таблица)
-  const rulesCard = document.querySelector('.rules-card');   // правая колонка (правила)
-  if (!tableCard || !rulesCard) return;
+  const container = document.querySelector('.page__container') || document.querySelector('.container');
+  const tableCard = document.querySelector('.table-card');
+  const rulesCard = document.querySelector('.rules-card');
+  if (!container || !tableCard || !rulesCard) return;
 
-  /* ---- 1) Отдельная карточка-диаграмма ПОД таблицей ---- */
+  // Ряд под таблицей: занимает левую колонку сетки .container
+  const statsRow = document.createElement('section');
+  statsRow.className = 'stats-row';
+  statsRow.style.cssText = `
+    display: grid;
+    grid-template-columns: 2fr 1fr;   /* слева диаграмма, справа итоги */
+    gap: 20px;
+    grid-column: 1 / 2;               /* держим в ЛЕВОЙ колонке общей сетки */
+    margin-top: 20px;
+  `;
+
+  // Левая карточка: диаграмма
   const chartCard = document.createElement('article');
   chartCard.className = 'table-card stats-chart-card';
-  chartCard.style.marginTop = '20px';
   chartCard.innerHTML = `
     <div class="table-header" style="display:flex;align-items:center;justify-content:space-between;">
       <span>Статистика (за период)</span>
       <span id="stats-total" style="color:var(--subtle);font-weight:500;font-size:14px;"></span>
     </div>
     <div class="stats-chart-body" style="padding:16px 18px 18px;">
-      <div id="bars" style="display:flex;align-items:flex-end;gap:18px;height:200px;padding:8px 4px;"></div>
+      <div id="bars" style="display:flex;align-items:flex-end;gap:18px;height:220px;padding:8px 4px;"></div>
       <div id="bars-labels" style="display:flex;gap:18px;justify-content:space-between;margin-top:10px;font-size:13px;color:var(--subtle);"></div>
     </div>
   `;
-  // Вставляем после всей карточки таблицы, как отдельный блок
-  tableCard.insertAdjacentElement('afterend', chartCard);
 
-  /* ---- 2) Отдельная карточка-итоги ПОД правилами ---- */
-  const rulesStats = document.createElement('article');
-  rulesStats.className = 'table-card rules-stats-card';
-  rulesStats.style.marginTop = '20px';
-  rulesStats.innerHTML = `
+  // Правая карточка: итоги
+  const totalsCard = document.createElement('article');
+  totalsCard.className = 'table-card rules-stats-card';
+  totalsCard.innerHTML = `
     <div class="table-header">Итоги</div>
     <div style="padding:12px 16px;">
       <table style="width:100%;border-collapse:collapse;font-size:14px;">
@@ -507,13 +515,17 @@ txBody?.addEventListener('click', (e) => {
       </table>
     </div>
   `;
-  rulesCard.insertAdjacentElement('afterend', rulesStats);
 
-  /* ---- Цвета баров: бежевые оттенки ---- */
+  statsRow.append(chartCard, totalsCard);
+
+  // ВСТАВЛЯЕМ РОВНО ПОД ТАБЛИЦЕЙ (а правила остаются справа в своей колонке)
+  tableCard.insertAdjacentElement('afterend', statsRow);
+
+  // Бежевые цвета для столбцов (в тон вашей теме)
   const COLORS = {
-    processing: '#F0E6DC', // светло-бежевый (var(--btn) близко)
-    done:       '#E8DBCF', // немного темнее (var(--btn-hover) близко)
-    alerted:    '#E6D6C8', // акцентный бежевый (var(--accent) близко)
+    processing: '#F0E6DC', // светло-бежевый
+    done:       '#E8DBCF', // бежевый
+    alerted:    '#E6D6C8', // акцентный бежевый
     reviewed:   '#E1D2C3'  // дополнительный бежевый
   };
 
@@ -531,12 +543,11 @@ txBody?.addEventListener('click', (e) => {
     const labelsEl = chartCard.querySelector('#bars-labels');
     const totalEl  = chartCard.querySelector('#stats-total');
 
-    const vals = ORDER.map(k => Number(stats?.[k] || 0));
-    const max = Math.max(1, ...vals);
+    const vals  = ORDER.map(k => Number(stats?.[k] || 0));
+    const max   = Math.max(1, ...vals);
     const total = Number(stats?.total ?? vals.reduce((a,b)=>a+b,0));
 
     totalEl.textContent = `total: ${total}`;
-
     barsEl.innerHTML = '';
     labelsEl.innerHTML = '';
 
@@ -544,25 +555,24 @@ txBody?.addEventListener('click', (e) => {
       const v = vals[i];
       const hPct = Math.round((v / max) * 100);
 
-      const colWrap = document.createElement('div');
-      colWrap.style.cssText = 'flex:1 1 0;display:flex;align-items:flex-end;justify-content:center;';
+      const wrap = document.createElement('div');
+      wrap.style.cssText = 'flex:1 1 0;display:flex;align-items:flex-end;justify-content:center;';
 
-      const col = document.createElement('div');
-      col.style.cssText = `
+      const bar = document.createElement('div');
+      bar.style.cssText = `
         width: 100%;
         max-width: 64px;
         height: ${hPct}%;
         background: ${COLORS[key] || '#E8DBCF'};
         border: 1px solid var(--muted);
-        border-bottom-left-radius: 10px;
-        border-bottom-right-radius: 10px;
+        border-radius: 0;                 /* <- концЫ НЕ скруглённые */
         box-shadow: inset 0 4px 10px rgba(0,0,0,.04);
         display:flex;align-items:flex-end;justify-content:center;
       `;
 
-      const badge = document.createElement('div');
-      badge.textContent = v;
-      badge.style.cssText = `
+      const valueTag = document.createElement('div');
+      valueTag.textContent = v;
+      valueTag.style.cssText = `
         margin:8px;
         padding:2px 8px;
         font-size:12px;
@@ -570,10 +580,10 @@ txBody?.addEventListener('click', (e) => {
         border:1px solid var(--muted);
         border-radius:8px;
       `;
-      if (hPct > 15 && v > 0) col.appendChild(badge);
+      if (hPct > 15 && v > 0) bar.appendChild(valueTag);
 
-      colWrap.appendChild(col);
-      barsEl.appendChild(colWrap);
+      wrap.appendChild(bar);
+      barsEl.appendChild(wrap);
 
       const lbl = document.createElement('div');
       lbl.textContent = key;
@@ -582,8 +592,8 @@ txBody?.addEventListener('click', (e) => {
     });
   }
 
-  function renderStatsTable(stats){
-    const tb = rulesStats.querySelector('#rules-stats-tbody');
+  function renderTotals(stats){
+    const tb = totalsCard.querySelector('#rules-stats-tbody');
     tb.innerHTML = '';
     [...ORDER, 'total'].forEach(k => {
       const tr = document.createElement('tr');
@@ -599,7 +609,7 @@ txBody?.addEventListener('click', (e) => {
     try{
       const stats = await fetchStats();
       renderBars(stats);
-      renderStatsTable(stats);
+      renderTotals(stats);
     }catch(e){
       console.error('stats fetch failed', e);
     }
