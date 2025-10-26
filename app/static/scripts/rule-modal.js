@@ -672,150 +672,379 @@ async function initRules(){
 })();
 
 /* =================================================================
-   ПРОСТЫЕ EXCEL-ФИЛЬТРЫ ДЛЯ ТЕКУЩЕЙ СТРАНИЦЫ (НЕ МЕНЯЕТ НИЧЕГО КРОМЕ ФИЛЬТРОВ)
-   Колонки с фильтрами: 3..7 (индексы 2..6)
+   EXCEL-ФИЛЬТРЫ ДЛЯ ВСЕЙ ТАБЛИЦЫ (НЕ ЛЕЗЕТ В ПРАВИЛА И СЕРВЕРНЫЙ ПЕЙДЖЕР)
+   — фильтруют весь датасет (все страницы), показывают только совпавшие строки
+   — при активном фильтре оригинальный tbody и пейджер скрываются, рендерится свой
+   — при сбросе всё возвращается в исходное состояние
+   — фильтры на колонках 3..7 (индексы 2..6)
 ================================================================= */
-(function installPageFiltersOnly(){
-  const thead = document.querySelector('.table-card thead');
+(function excelFiltersFullTable(){
+  const API = (typeof API_BASE !== 'undefined') ? API_BASE : '/api/v1';
+  const PAGE_SIZE = 10;
+
+  const tableCard = document.querySelector('.table-card');
+  const thead = tableCard?.querySelector('thead');
   const tbody = document.getElementById('tx-body');
-  if (!thead || !tbody) return;
+  if (!tableCard || !thead || !tbody) return;
 
   // не ставим дважды
-  if (thead.dataset.simpleFiltersInstalled === '1') return;
-  thead.dataset.simpleFiltersInstalled = '1';
+  if (thead.dataset.excelFullInstalled === '1') return;
+  thead.dataset.excelFullInstalled = '1';
 
-  // активные фильтры: { [colIdx]: Set<string>|null }
-  const filters = { 2:null, 3:null, 4:null, 5:null, 6:null };
+  // --- STATE ---
+  let allData = null;          // [] нормализованных tx
+  let loadingAll = null;       // промис загрузки всех данных
+  let filteredMode = false;    // активен ли режим фильтра
+  let filteredData = [];       // текущий отфильтрованный массив
+  let filteredPage = 1;        // текущая страница в режиме фильтра
+  const active = { 2:null, 3:null, 4:null, 5:null, 6:null }; // Set | null
 
-  // закрыть все открытые выпадашки
-  function closeAll(){ document.querySelectorAll('.flt-dd').forEach(d=> d.style.display='none'); }
+  // --- HELPERS (нормализация / отрисовка) ---
+  const safe = (v)=> v==null ? '' : String(v);
+  const fmtAmount = (v)=> (v==null || v==='') ? '' : (Number(v).toFixed(2));
 
-  // собрать уникальные значения по колонке ТОЛЬКО на текущей странице
-  function collectValuesOnPage(colIdx){
-    const set = new Set(); let hasEmpty = false;
-    tbody.querySelectorAll('tr').forEach(tr=>{
-      const td = tr.children[colIdx];
-      if (!td) return;
-      const v = (td.textContent || '').trim();
-      if (v === '') hasEmpty = true; else set.add(v);
-    });
-    const arr = [...set].sort((a,b)=> String(a).localeCompare(String(b),'ru'));
-    if (hasEmpty) arr.unshift('(Пустые)');
-    return arr;
+  function normalizeTx(raw){
+    const t = raw?.transaction ? raw.transaction : raw;
+    const p = t?.payload || {};
+    const r = t?.result || {};
+    return {
+      transaction_id: t?.tx_id ?? t?.transaction_id ?? p.transaction_id ?? p.id ?? '',
+      timestamp:      p.timestamp ?? t?.created_at ?? t?.timestamp ?? p.time ?? '',
+      sender_account: p.sender_account ?? p.from_account ?? p.source_account ?? '',
+      receiver_account: p.receiver_account ?? p.to_account ?? p.destination_account ?? '',
+      amount:         p.amount ?? t?.amount ?? '',
+      transaction_type: p.transaction_type ?? p.type ?? t?.type ?? '',
+      status:         t?.status ?? raw?.status ?? (typeof r.alert !== 'undefined' ? (r.alert ? 'alert' : 'done') : ''),
+    };
+  }
+  function rowHTML(tx){
+    return `<tr class="tx-row" data-tx-id="${safe(tx.transaction_id)}">
+      <td>${safe(tx.transaction_id)}</td>
+      <td>${safe(tx.timestamp)}</td>
+      <td>${safe(tx.sender_account)}</td>
+      <td>${safe(tx.receiver_account)}</td>
+      <td>${fmtAmount(tx.amount)}</td>
+      <td>${safe(tx.transaction_type)}</td>
+      <td>${safe(tx.status)}</td>
+    </tr>`;
+  }
+  function valueForCol(tx, idx){
+    switch(idx){
+      case 2: return safe(tx.sender_account);
+      case 3: return safe(tx.receiver_account);
+      case 4: return fmtAmount(tx.amount);
+      case 5: return safe(tx.transaction_type);
+      case 6: return safe(tx.status);
+      default: return '';
+    }
   }
 
-  // применить активные фильтры к видимым строкам текущей страницы
-  function applyFiltersOnPage(){
-    tbody.querySelectorAll('tr').forEach(tr=>{
-      let ok = true;
-      for (const idx of [2,3,4,5,6]){
-        const set = filters[idx];
-        if (set === null) continue; // фильтра по этой колонке нет
-        const td = tr.children[idx];
-        const raw = (td?.textContent || '').trim();
-        const val = raw === '' ? '(Пустые)' : raw;
-        if (!set.has(val)){ ok = false; break; }
+  // --- LOAD ALL DATA (разово, с кэшем) ---
+  async function fetchStatsTotal(){
+    try{
+      const r = await fetch(`${API}/transactions/stats`);
+      if (!r.ok) return 0;
+      const s = await r.json();
+      return Number(s?.total || 0);
+    }catch{ return 0; }
+  }
+  async function fetchSlice(skip, limit){
+    const variants = [
+      `${API}/transactions/?skip=${skip}&limit=${limit}`,
+      `${API}/transactions/?offset=${skip}&limit=${limit}`,
+      `${API}/transactions/?page=${Math.floor(skip/limit)+1}&limit=${limit}`
+    ];
+    for (const url of variants){
+      try{
+        const r = await fetch(url);
+        if (!r.ok) continue;
+        const data = await r.json();
+        const items = Array.isArray(data) ? data
+                    : Array.isArray(data.items) ? data.items
+                    : Array.isArray(data.data) ? data.data
+                    : [];
+        return items.map(normalizeTx);
+      }catch(_){}
+    }
+    return [];
+  }
+  async function loadAll(){
+    if (allData) return allData;
+    if (loadingAll) return loadingAll;
+
+    loadingAll = (async ()=>{
+      const total = await fetchStatsTotal();
+      if (!total){ allData = []; return allData; }
+      const pages = Math.ceil(total / PAGE_SIZE);
+      const acc = [];
+      for (let p=0; p<pages; p++){
+        // eslint-disable-next-line no-await-in-loop
+        const part = await fetchSlice(p*PAGE_SIZE, PAGE_SIZE);
+        acc.push(...part);
       }
-      tr.style.display = ok ? '' : 'none';
-    });
+      allData = acc;
+      return allData;
+    })();
+
+    return loadingAll;
   }
 
-  // построить выпадашку к конкретной ячейке заголовка
-  function buildDropdown(th, colIdx){
-    // контейнер выпадашки
+  // --- FILTER RENDER LAYER (overlay tbody + свой pager) ---
+  let tbodyFiltered = null;
+  let pagerFiltered = null;
+  const originalPager = tableCard.querySelector('.tx-pager');
+
+  function ensureFilteredLayer(){
+    if (!tbodyFiltered){
+      tbodyFiltered = document.createElement('tbody');
+      tbodyFiltered.id = 'tx-body-filtered';
+      const table = tbody.closest('table');
+      table.appendChild(tbodyFiltered);
+      // клики по строке — как у тебя
+      tbodyFiltered.addEventListener('click', (e)=>{
+        const tr = e.target.closest('tr.tx-row');
+        if (!tr) return;
+        const txId = tr.dataset.txId;
+        if (txId) window.location.href = `/api/v1/admin/transactions?tx_id=${encodeURIComponent(txId)}`;
+      });
+    }
+    if (!pagerFiltered){
+      pagerFiltered = document.createElement('div');
+      pagerFiltered.className = 'tx-pager tx-pager--filtered';
+      Object.assign(pagerFiltered.style, {
+        display:'flex', gap:'6px', flexWrap:'wrap',
+        justifyContent:'center', padding:'10px 14px',
+        borderTop:'1px solid var(--muted)', userSelect:'none'
+      });
+      // ставим после оригинального пейджера, чтобы макет не ломать
+      (originalPager?.parentNode || tableCard).appendChild(pagerFiltered);
+    }
+  }
+
+  function btn(label, onClick, current=false){
+    const b = document.createElement('button');
+    b.type='button'; b.textContent = label;
+    Object.assign(b.style, {
+      minWidth:'28px', height:'28px', padding:'0 6px',
+      border:'1px solid var(--muted)', borderRadius:'8px',
+      background: current ? 'var(--btn-hover)' : 'var(--btn)',
+      cursor:'pointer', font:'inherit', fontSize:'13px',
+      fontWeight: current ? '600' : '400'
+    });
+    b.addEventListener('click', onClick);
+    return b;
+  }
+
+  function renderFilteredPager(totalPages){
+    if (!pagerFiltered) return;
+    pagerFiltered.innerHTML = '';
+    pagerFiltered.append(
+      btn('«', ()=> gotoFiltered(1)),
+      btn('‹', ()=> gotoFiltered(filteredPage-1))
+    );
+
+    // компакт: 1 ... n-2 n-1 n n+1 n+2 ... last
+    if (totalPages <= 12){
+      for (let i=1;i<=totalPages;i++){
+        pagerFiltered.append(btn(String(i), ()=> gotoFiltered(i), i===filteredPage));
+      }
+    } else {
+      const dot = ()=> {
+        const s=document.createElement('span'); s.textContent='…';
+        Object.assign(s.style,{padding:'0 6px', color:'var(--subtle)'}); return s;
+      };
+      const add = (i)=> pagerFiltered.append(btn(String(i), ()=> gotoFiltered(i), i===filteredPage));
+      add(1);
+      if (filteredPage > 4) pagerFiltered.append(dot());
+      const from = Math.max(2, filteredPage-2);
+      const to   = Math.min(totalPages-1, filteredPage+2);
+      for (let i=from;i<=to;i++) add(i);
+      if (filteredPage < totalPages-3) pagerFiltered.append(dot());
+      add(totalPages);
+    }
+
+    pagerFiltered.append(
+      btn('›', ()=> gotoFiltered(filteredPage+1)),
+      btn('»', ()=> gotoFiltered(totalPages))
+    );
+  }
+
+  function renderFilteredBody(){
+    ensureFilteredLayer();
+    const start = (filteredPage - 1) * PAGE_SIZE;
+    const chunk = filteredData.slice(start, start + PAGE_SIZE);
+    tbodyFiltered.innerHTML = chunk.length
+      ? chunk.map(rowHTML).join('')
+      : `<tr><td colspan="7" style="text-align:center; color: var(--subtle);">Нет данных</td></tr>`;
+  }
+
+  function gotoFiltered(p){
+    const totalPages = Math.max(1, Math.ceil(filteredData.length / PAGE_SIZE));
+    filteredPage = Math.min(Math.max(1,p), totalPages);
+    renderFilteredBody();
+    renderFilteredPager(totalPages);
+  }
+
+  function enterFilteredMode(data){
+    filteredData = data.slice();
+    filteredPage = 1;
+    ensureFilteredLayer();
+    // прячем оригинал, показываем наш слой
+    tbody.style.display = 'none';
+    if (originalPager) originalPager.style.display = 'none';
+    tbodyFiltered.style.display = '';
+    pagerFiltered.style.display = '';
+    filteredMode = true;
+    gotoFiltered(1);
+  }
+
+  function exitFilteredMode(){
+    if (!filteredMode) return;
+    // показываем оригинал, скрываем наш слой
+    tbody.style.display = '';
+    if (originalPager) originalPager.style.display = '';
+    if (tbodyFiltered) tbodyFiltered.remove();
+    if (pagerFiltered) pagerFiltered.remove();
+    tbodyFiltered = null;
+    pagerFiltered = null;
+    filteredMode = false;
+  }
+
+  // если серверный пейджер что-то перерисовал — удерживаем наш слой поверх
+  document.addEventListener('tx:page-rendered', ()=>{
+    if (!filteredMode) return;
+    // убедимся, что оригинальный слой скрыт
+    tbody.style.display = 'none';
+    if (originalPager) originalPager.style.display = 'none';
+    if (tbodyFiltered) tbodyFiltered.style.display = '';
+    if (pagerFiltered) pagerFiltered.style.display = '';
+  });
+
+  // --- ПРИМЕНЕНИЕ ФИЛЬТРОВ ---
+  function anyFilterOn(){
+    return [2,3,4,5,6].some(i => active[i] !== null);
+  }
+
+  async function applyFilters(){
+    if (!anyFilterOn()){
+      exitFilteredMode();
+      return;
+    }
+    const data = await loadAll();
+    const filtered = data.filter(tx=>{
+      for (const idx of [2,3,4,5,6]){
+        const set = active[idx];
+        if (!set) continue;
+        const raw = valueForCol(tx, idx);
+        const val = raw === '' ? '(Пустые)' : raw;
+        if (!set.has(val)) return false;
+      }
+      return true;
+    });
+    enterFilteredMode(filtered);
+  }
+
+  // --- UI фильтров в заголовках ---
+  function addFilterToTH(th, colIdx){
+    // сохранили исходный текст
+    const labelText = th.textContent.trim();
+    th.textContent = '';
+    const wrap = document.createElement('div');
+    wrap.style.cssText = 'display:flex;align-items:center;justify-content:center;gap:6px;';
+    const label = document.createElement('span'); label.textContent = labelText;
+    const btn = document.createElement('button');
+    btn.type='button'; btn.textContent='▾'; btn.title='Фильтр';
+    btn.style.cssText='border:1px solid var(--muted);background:var(--btn);border-radius:6px;padding:0 6px;height:22px;cursor:pointer;font-size:12px;';
+    wrap.append(label, btn);
+    th.appendChild(wrap);
+
+    // дропдаун
     const dd = document.createElement('div');
     dd.className = 'flt-dd';
     dd.style.cssText = `
       position:absolute; top:100%; left:50%; transform:translateX(-50%);
-      z-index:1000; background:#fff; border:1px solid var(--muted); border-radius:10px;
-      box-shadow:0 10px 30px rgba(0,0,0,.1); padding:10px; min-width:240px; display:none;
+      z-index:9999; background:#fff; border:1px solid var(--muted); border-radius:10px;
+      box-shadow:0 10px 30px rgba(0,0,0,.1); padding:10px; min-width:260px; display:none;
       max-height:300px; overflow:auto;`;
-    th.style.position = 'relative';
+    th.style.position='relative';
     th.appendChild(dd);
 
-    function open(){
+    // чтобы клик внутри дропдауна не закрывал его
+    dd.addEventListener('click', (e)=> e.stopPropagation());
+
+    function closeAll(){
+      document.querySelectorAll('.flt-dd').forEach(el=> el.style.display='none');
+    }
+
+    async function open(){
+      // открываем
       closeAll();
-      const values = collectValuesOnPage(colIdx);
-      const chosen = filters[colIdx]; // null = все
+      dd.style.display='block';
+      dd.innerHTML = '<div style="color:var(--subtle);padding:6px 4px;">Собираю значения…</div>';
+
+      // значения из ВСЕГО датасета
+      const data = await loadAll();
+      const set = new Set(); let empty=false;
+      data.forEach(tx=>{
+        const v = valueForCol(tx, colIdx);
+        if (v === '') empty = true; else set.add(v);
+      });
+      const values = [...set].sort((a,b)=> String(a).localeCompare(String(b),'ru'));
+      if (empty) values.unshift('(Пустые)');
+
       dd.innerHTML = '';
 
       // (Выделить все)
-      const allRow = document.createElement('label');
-      allRow.style.cssText = 'display:flex;align-items:center;gap:8px;margin-bottom:8px;font-weight:600;';
+      const topRow = document.createElement('label');
+      topRow.style.cssText='display:flex;align-items:center;gap:8px;margin-bottom:8px;font-weight:600;';
       const allCb = document.createElement('input'); allCb.type='checkbox';
-      allCb.checked = (chosen === null);
-      allRow.append(allCb, document.createTextNode('(Выделить все)'));
-      dd.appendChild(allRow);
+      allCb.checked = (active[colIdx] === null);
+      topRow.append(allCb, document.createTextNode('(Выделить все)'));
+      dd.appendChild(topRow);
 
-      // список значений
       const list = document.createElement('div');
-      list.style.cssText = 'display:flex;flex-direction:column;gap:6px;margin-bottom:10px;';
+      list.style.cssText='display:flex;flex-direction:column;gap:6px;margin-bottom:10px;';
       dd.appendChild(list);
 
       const cbs = [];
+      const chosen = active[colIdx];
       values.forEach(v=>{
         const row = document.createElement('label');
-        row.style.cssText = 'display:flex;align-items:center;gap:8px;';
+        row.style.cssText='display:flex;align-items:center;gap:8px;';
         const cb = document.createElement('input'); cb.type='checkbox'; cb.dataset.val = v;
-        cb.checked = (chosen === null) ? true : chosen.has(v);
+        cb.checked = chosen ? chosen.has(v) : true;
         row.append(cb, document.createTextNode(v));
         list.appendChild(row);
         cbs.push(cb);
       });
 
-      allCb.addEventListener('change', ()=> cbs.forEach(cb => cb.checked = allCb.checked));
+      allCb.addEventListener('change', ()=> cbs.forEach(cb=> cb.checked = allCb.checked));
 
-      // действия
-      const actions = document.createElement('div');
-      actions.style.cssText = 'display:flex;justify-content:flex-end;gap:8px;';
-      const reset = document.createElement('button'); reset.type='button'; reset.textContent='Сбросить'; reset.className='btn';
-      const apply = document.createElement('button'); apply.type='button'; apply.textContent='Применить'; apply.className='btn btn-primary';
+      const actions=document.createElement('div');
+      actions.style.cssText='display:flex;justify-content:flex-end;gap:8px;';
+      const reset=document.createElement('button'); reset.type='button'; reset.textContent='Сбросить'; reset.className='btn';
+      const apply=document.createElement('button'); apply.type='button'; apply.textContent='Применить'; apply.className='btn btn-primary';
       actions.append(reset, apply);
       dd.appendChild(actions);
 
-      reset.onclick = ()=>{ filters[colIdx] = null; dd.style.display='none'; applyFiltersOnPage(); };
+      reset.onclick = ()=>{ active[colIdx] = null; dd.style.display='none'; applyFilters(); };
       apply.onclick = ()=>{
         const picked = new Set(cbs.filter(cb=>cb.checked).map(cb=>cb.dataset.val));
-        // если выбрано всё — снимаем фильтр
-        filters[colIdx] = (picked.size === values.length) ? null : picked;
+        active[colIdx] = (picked.size === values.length) ? null : picked;
         dd.style.display='none';
-        applyFiltersOnPage();
+        applyFilters();
       };
-
-      dd.style.display = 'block';
     }
 
-    // кнопка "фильтр" рядом с заголовком
-    const btn = document.createElement('button');
-    btn.type='button';
-    btn.textContent='▾';
-    btn.title='Фильтр';
-    btn.style.cssText = 'border:1px solid var(--muted);background:var(--btn);border-radius:6px;padding:0 6px;height:22px;cursor:pointer;font-size:12px;margin-left:6px;';
     btn.addEventListener('click', (e)=>{ e.stopPropagation(); open(); });
-
-    // аккуратно сохраняем текст заголовка
-    const labelText = th.textContent.trim();
-    th.textContent = '';                           // очищаем, но вернём текст
-    const labelSpan = document.createElement('span');
-    labelSpan.textContent = labelText;            // вернули название в таблицу
-    const wrap = document.createElement('div');
-    wrap.style.cssText = 'display:flex;align-items:center;justify-content:center;gap:6px;';
-    wrap.append(labelSpan, btn);
-    th.appendChild(wrap);
-
-    // закрытие по клику снаружи
-    document.addEventListener('click', ()=> dd.style.display='none', { capture:true });
+    // закрывать, если кликнули вне текущего TH
+    document.addEventListener('click', (e)=>{
+      if (!th.contains(e.target)) dd.style.display='none';
+    });
   }
 
-  // ставим фильтры на колонки 3..7 (индексы 2..6)
+  // прикручиваем фильтры на колонки 3..7
   const ths = thead.querySelectorAll('th');
-  ths.forEach((th, i)=>{ if (i >= 2) buildDropdown(th, i); });
-
-  // пере-применяем после каждой перерисовки страницы пэйджером
-  document.addEventListener('tx:page-rendered', applyFiltersOnPage);
-
-  // на всякий: если tbody меняется напрямую — тоже применяем
-  const mo = new MutationObserver(()=> applyFiltersOnPage());
-  mo.observe(tbody, { childList:true });
+  ths.forEach((th, i)=>{ if (i >= 2) addFilterToTH(th, i); });
 
 })();
