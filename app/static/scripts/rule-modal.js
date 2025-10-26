@@ -370,30 +370,38 @@ txBody?.addEventListener('click', (e) => {
   startTransactionsPolling();
 })();
 
-/* ===== Экспорт CSV: кнопка + модалка ===== */
-(function setupExportUI(){
+/* ===== Экспорт CSV (упрощённый): "Скачать" + 2 кнопки ===== */
+(function setupExportSimple(){
   const API_BASE = '/api/v1';
+  const REDIS_LIMIT = 10000;
+  const DB_LIMIT_ALL = 5000000;
+
   const header = document.querySelector('.table-header#table-title');
   if (!header) return;
 
-  // Обёртка заголовка + кнопка
+  // делаем шапку флексом и переносим исходный текст в <span/>
   header.style.display = 'flex';
   header.style.alignItems = 'center';
   header.style.justifyContent = 'space-between';
   header.style.gap = '12px';
-
-  const titleSpan = document.createElement('span');
-  titleSpan.textContent = header.textContent.trim() || 'Транзакции';
+  const titleText = header.textContent.trim() || 'Транзакции';
   header.textContent = '';
-  header.appendChild(titleSpan);
+  header.appendChild(Object.assign(document.createElement('span'), { textContent: titleText }));
 
-  const btn = document.createElement('button');
-  btn.className = 'btn';
-  btn.type = 'button';
-  btn.textContent = 'Скачать';
-  header.appendChild(btn);
+  // "просто слово скачать" (делаем как ссылку)
+  const linkBtn = document.createElement('button');
+  linkBtn.type = 'button';
+  linkBtn.textContent = 'Скачать';
+  linkBtn.style.background = 'none';
+  linkBtn.style.border = 'none';
+  linkBtn.style.padding = '0';
+  linkBtn.style.cursor = 'pointer';
+  linkBtn.style.color = 'var(--subtle)';
+  linkBtn.style.textDecoration = 'underline';
+  linkBtn.style.font = 'inherit';
+  header.appendChild(linkBtn);
 
-  // Модалка
+  // модалка
   const modal = document.createElement('div');
   modal.className = 'modal';
   modal.id = 'export-modal';
@@ -403,17 +411,13 @@ txBody?.addEventListener('click', (e) => {
     <div class="modal__dialog" role="dialog" aria-modal="true" aria-labelledby="export-title">
       <h2 id="export-title" style="margin-top:0">Скачать</h2>
 
-      <div class="modal__row">
-        <label class="modal__label" for="export-limit-input">Сколько последних транзакций?</label>
-        <input type="number" id="export-limit-input" class="modal__input" value="10000" min="1" step="1" />
-        <div style="color:var(--subtle); font-size:14px; margin-top:6px;">
-          ≤ 10000 — из Redis, > 10000 — из БД
-        </div>
+      <div class="modal__row" style="color:var(--subtle); font-size:14px;">
+        Выберите вариант выгрузки CSV.
       </div>
 
       <div class="modal__actions" style="display:flex; gap:8px; justify-content:flex-end;">
         <button type="button" class="btn" id="export-cancel">Отмена</button>
-        <button type="button" class="btn" id="export-last">Скачать последние N</button>
+        <button type="button" class="btn" id="export-last">Скачать последние</button>
         <button type="button" class="btn btn-primary" id="export-all">Скачать все</button>
       </div>
     </div>
@@ -423,52 +427,40 @@ txBody?.addEventListener('click', (e) => {
   function openModal(){
     modal.classList.add('is-open');
     modal.setAttribute('aria-hidden','false');
-    const inp = modal.querySelector('#export-limit-input');
-    setTimeout(()=> inp && inp.select(), 0);
   }
   function closeModal(){
     modal.classList.remove('is-open');
     modal.setAttribute('aria-hidden','true');
   }
-
-  // Построение URL экспорта
   function buildUrl({source, limit}){
     const u = new URL(`${API_BASE}/admin/export/csv`, window.location.origin);
-    u.searchParams.set('source', source);     // 'redis' | 'db'
+    u.searchParams.set('source', source); // 'redis' | 'db'
     u.searchParams.set('limit', String(limit));
-    return u.toString().replace(window.location.origin, ''); // относительный путь
+    return u.toString().replace(window.location.origin, '');
   }
-
-  // Триггер скачивания
   function download(url){
-    // простой способ: редирект на streaming endpoint
-    window.location.href = url;
+    window.location.href = url; // стрим начнётся сразу
   }
 
-  // Обработчики модалки
+  // события
+  linkBtn.addEventListener('click', openModal);
   modal.addEventListener('click', (e)=>{
     if (e.target.matches('.modal__backdrop,[data-close]')) closeModal();
   });
   document.addEventListener('keydown', (e)=>{
     if (e.key === 'Escape' && modal.classList.contains('is-open')) closeModal();
   });
-
-  btn.addEventListener('click', openModal);
-
   modal.querySelector('#export-cancel').addEventListener('click', closeModal);
 
+  // «Скачать последние» — всегда Redis с лимитом 10000
   modal.querySelector('#export-last').addEventListener('click', ()=>{
-    const v = parseInt(modal.querySelector('#export-limit-input').value, 10);
-    const n = Number.isFinite(v) && v > 0 ? v : 10000;
-    const source = n <= 10000 ? 'redis' : 'db';
-    download(buildUrl({source, limit: n}));
+    download(buildUrl({source:'redis', limit: REDIS_LIMIT}));
     closeModal();
   });
 
+  // «Скачать все» — из БД лимитом 5 000 000
   modal.querySelector('#export-all').addEventListener('click', ()=>{
-    // «все» — берем из БД большим лимитом
-    const BIG = 99999999;
-    download(buildUrl({source:'db', limit: BIG}));
+    download(buildUrl({source:'db', limit: DB_LIMIT_ALL}));
     closeModal();
   });
 })();
