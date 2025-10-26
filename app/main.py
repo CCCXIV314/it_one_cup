@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from prometheus_client import generate_latest, CONTENT_TYPE_LATEST
 from sqlalchemy import text
 
-from app.api.v1.endpoints import transactions as tx_router_pkg, rules as rules_router_pkg, admin as admin_router_pkg, webhooks as webhooks_router_pkg
+from app.api.v1.endpoints import transactions as tx_router_pkg, rules as rules_router_pkg, admin as admin_router_pkg, webhooks as webhooks_router_pkg, notifications as notifications_router_pkg
 from app.api import logs, metrics, stream, export
 from app.core.database import AsyncSessionLocal, engine, Base
 from app.utils.metrics_middleware import metrics_middleware  # your middleware
@@ -42,6 +42,7 @@ app.include_router(tx_router_pkg.router, prefix="/api/v1/transactions", tags=["t
 app.include_router(rules_router_pkg.router, prefix="/api/v1/rules", tags=["rules"])
 app.include_router(admin_router_pkg.router, prefix="/api/v1/admin", tags=["admin"])
 app.include_router(webhooks_router_pkg.router, prefix="/api/v1/webhooks", tags=["webhooks"])
+app.include_router(notifications_router_pkg.router, prefix="/api/v1/notifications", tags=["notifications"])
 
 app.include_router(logs.router)
 app.include_router(metrics.router)

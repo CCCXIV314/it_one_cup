@@ -394,6 +394,8 @@ async function initRules(){
         ? arr.map(rowHTML).join('')
         : `<tr><td colspan="7" style="text-align:center; color: var(--subtle);">Нет данных</td></tr>`;
       highlight();
+      // показать всплывашки для alerted
+      try{ handleAlertToasts(arr); }catch(_){}
       // триггерим событие для фильтров — они сами подстроятся
       document.dispatchEvent(new CustomEvent('tx:page-rendered'));
     }catch(e){
@@ -427,6 +429,128 @@ async function initRules(){
   });
 
   start();
+})();
+
+/* =================================================================
+   ALERTED POPUPS над таблицей (минимальные тосты)
+================================================================= */
+(function attachAlertedPopups(){
+  const API = (typeof API_BASE !== 'undefined') ? API_BASE : '/api/v1';
+  const card = document.querySelector('.table-card');
+  if (!card) return;
+
+  // контейнер для тостов
+  let layer = null;
+  const SHOWN = new Set(); // tx_id -> shown
+
+  function ensureLayer(){
+    if (layer) return layer;
+    // позиционирование
+    const cs = getComputedStyle(card);
+    if (cs.position === 'static') card.style.position = 'relative';
+    layer = document.createElement('div');
+    layer.id = 'alerted-layer';
+    Object.assign(layer.style, {
+      position:'absolute', top:'8px', right:'8px', zIndex:'9998',
+      display:'flex', flexDirection:'column', gap:'8px', alignItems:'flex-end',
+      pointerEvents:'none'
+    });
+    card.appendChild(layer);
+    return layer;
+  }
+
+  function makeToast({ tx_id }){
+    const root = ensureLayer();
+    const box = document.createElement('div');
+    Object.assign(box.style, {
+      pointerEvents:'auto',
+      background:'#fff', border:'1px solid var(--muted)', borderRadius:'10px',
+      padding:'8px 10px', boxShadow:'0 10px 24px rgba(0,0,0,.08)',
+      display:'flex', alignItems:'center', gap:'8px', cursor:'pointer',
+      minWidth:'96px'
+    });
+
+    const badge = document.createElement('span');
+    badge.textContent = 'ALERTED';
+    Object.assign(badge.style, {
+      fontSize:'11px', fontWeight:'700',
+      border:'1px solid var(--muted)', borderRadius:'999px',
+      padding:'2px 8px', background:'#F8F5F2', color:'#333'
+    });
+
+    const title = document.createElement('span');
+    title.textContent = `tx ${tx_id}`;
+    Object.assign(title.style, { fontWeight:'600' });
+
+    const close = document.createElement('button');
+    close.type='button'; close.textContent='×';
+    Object.assign(close.style, {
+      marginLeft:'auto', border:'1px solid var(--muted)', borderRadius:'8px',
+      width:'22px', height:'22px', cursor:'pointer', background:'var(--btn)'
+    });
+
+    // маленькое модальное окно для текста уведомления
+    const details = document.createElement('div');
+    Object.assign(details.style, {
+      position:'absolute', top:'100%', right:'0', marginTop:'6px',
+      background:'#fff', border:'1px solid var(--muted)', borderRadius:'10px',
+      boxShadow:'0 12px 28px rgba(0,0,0,.10)', padding:'10px 12px',
+      maxWidth:'360px', minWidth:'260px', zIndex:'10000', display:'none'
+    });
+    const detailsText = document.createElement('div');
+    Object.assign(detailsText.style, { whiteSpace:'pre-wrap' });
+    details.appendChild(detailsText);
+
+    async function openDetails(){
+      try{
+        const res = await fetch(`${API}/notifications/by-tx/${encodeURIComponent(tx_id)}`);
+        if (res.ok){
+          const data = await res.json();
+          detailsText.textContent = String(data?.message || '');
+        } else {
+          detailsText.textContent = 'Нет текста уведомления';
+        }
+      }catch(_){ detailsText.textContent = 'Ошибка загрузки уведомления'; }
+      details.style.display = 'block';
+    }
+
+    function closeDetails(){ details.style.display = 'none'; }
+
+    box.addEventListener('click', (e)=>{
+      if (e.target === close) return; // кнопка закрытия
+      if (details.style.display === 'block') closeDetails(); else openDetails();
+    });
+    close.addEventListener('click', (e)=>{ e.stopPropagation(); box.remove(); });
+
+    box.append(badge, title, close, details);
+    root.appendChild(box);
+
+    // авто-скрытие через 12s и ограничение по количеству
+    setTimeout(()=> box.remove(), 12000);
+    const items = root.querySelectorAll(':scope > div');
+    if (items.length > 6) items[0].remove();
+  }
+
+  // функция будет вызываться из pager рендера
+  window.handleAlertToasts = function(arr){
+    if (!Array.isArray(arr) || !arr.length) return;
+    for (const raw of arr){
+      // позаимствуем normalizeTx из tablePagerV2 — здесь её нет, так что восстановим быстро
+      const t = raw?.transaction ? raw.transaction : raw;
+      const p = t?.payload || {};
+      const r = t?.result || {};
+      const tx = {
+        transaction_id: t?.tx_id ?? t?.transaction_id ?? p.transaction_id ?? p.id ?? '',
+        status: t?.status ?? raw?.status ?? (typeof r.alert !== 'undefined' ? (r.alert ? 'alert' : 'done') : ''),
+      };
+      const isAlert = String(tx.status).toLowerCase() === 'alerted' || String(tx.status).toLowerCase() === 'alert';
+      const id = String(tx.transaction_id || '');
+      if (isAlert && id && !SHOWN.has(id)){
+        SHOWN.add(id);
+        makeToast({ tx_id: id });
+      }
+    }
+  };
 })();
 
 
