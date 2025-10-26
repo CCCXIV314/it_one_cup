@@ -627,3 +627,23 @@ txBody?.addEventListener('click', (e) => {
 
   start();
 })();
+
+(function addLogsLink(){
+  const head = document.querySelector('.table-header#table-title') || document.querySelector('.table-header');
+  if (!head) return;
+
+  // создаём ссылку
+  const a = document.createElement('a');
+  a.textContent = 'История логов';
+  a.href = '/static/logs.html';          // <-- т.к. index.html лежит в static
+  a.className = 'btn';
+  a.style.marginRight = '8px';
+
+  // если есть контейнер для "Скачать", ставим ссылку перед ним
+  const downloadBlock = document.getElementById('download-controls');
+  if (downloadBlock && downloadBlock.parentNode === head){
+    head.insertBefore(a, downloadBlock);
+  } else {
+    head.appendChild(a);
+  }
+})();
