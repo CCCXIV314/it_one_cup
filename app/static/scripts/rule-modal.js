@@ -219,14 +219,16 @@ async function initRules(){
   }catch(err){ console.error(err); alert('Не удалось загрузить правила'); }
 }
 
-/* ===================== ТРАНЗАКЦИИ + ПАГИНАЦИЯ 1..100 ===================== */
+/* ===================== ТРАНЗАКЦИИ + ДИН. ПАГИНАЦИЯ ===================== */
 const TX_PAGE_SIZE   = 10;
-const TX_TOTAL_PAGES = 100;
+const TX_MAX_PAGES   = 1000;           // новый лимит
 const TX_POLL_MS     = 3000;
 
 let txTimer = null;
 let txAbort = null;
 let txPage  = 1;
+let totalPages = 1;                    // динамическое кол-во страниц
+let prevTotalPages = 1;
 
 const txBody = document.getElementById('tx-body');
 const tableCardEl = document.querySelector('.table-card');
@@ -264,7 +266,7 @@ function txRowHTML(raw){
   </tr>`;
 }
 
-/* API: отдаём страницу через skip/limit */
+/* API: отдаём страницу через skip/limit. Пытаемся вытащить total из тела/заголовка */
 async function fetchTransactionsPage(page){
   if (txAbort) txAbort.abort();
   txAbort = new AbortController();
@@ -275,7 +277,19 @@ async function fetchTransactionsPage(page){
     const t = await res.text().catch(()=> '');
     throw new Error(`${res.status} ${res.statusText}: ${t || 'transactions fetch error'}`);
   }
-  return res.json();
+
+  // обрабатываем total из заголовков, если есть
+  const hdrTotal = Number(res.headers.get('X-Total-Count') || res.headers.get('X-Total') || '');
+  const data = await res.json();
+
+  // допускаем три формата: массив; {items:[], total}; {data:[], total}
+  let items = Array.isArray(data) ? data
+            : Array.isArray(data.items) ? data.items
+            : Array.isArray(data.data) ? data.data
+            : [];
+  const bodyTotal = Number(data.total ?? data.count ?? '');
+
+  return { items, hdrTotal: Number.isFinite(hdrTotal) ? hdrTotal : null, bodyTotal: Number.isFinite(bodyTotal) ? bodyTotal : null, skip };
 }
 
 /* сортировка по времени (на всякий случай) */
@@ -287,16 +301,45 @@ function sortByTimestampDesc(list){
   });
 }
 
+/* Пересчёт totalPages после каждого фетча */
+function updateTotalPagesAfterFetch(page, len, totals, skip){
+  const size = TX_PAGE_SIZE;
+
+  if (Number.isFinite(totals)) {
+    // самый точный путь — из API
+    totalPages = Math.max(1, Math.min(TX_MAX_PAGES, Math.ceil(totals / size)));
+    return;
+  }
+
+  if (len < size) {
+    // это последняя страница, можем оценить общий объём
+    const approxTotal = skip + len; // всё до текущей страницы
+    totalPages = Math.max(1, Math.min(TX_MAX_PAGES, Math.ceil(approxTotal / size)));
+    return;
+  }
+
+  // len == size, значит потенциально есть следующая; расширяем «известное» число страниц
+  if (page >= totalPages && totalPages < TX_MAX_PAGES) {
+    totalPages = page + 1;
+  }
+}
+
 /* рендер одной страницы */
 async function renderTransactionsPage(page){
   if (!txBody) return;
   try{
-    const raw  = await fetchTransactionsPage(page);
-    const list = Array.isArray(raw) ? raw : (Array.isArray(raw.items) ? raw.items : []);
-    const rows = sortByTimestampDesc(list);
+    const { items, hdrTotal, bodyTotal, skip } = await fetchTransactionsPage(page);
+    const rows = sortByTimestampDesc(items);
     txBody.innerHTML = rows.length
       ? rows.map(txRowHTML).join('')
       : `<tr><td colspan="7" style="text-align:center; color: var(--subtle);">Нет данных</td></tr>`;
+
+    // перерасчёт страниц и перерисовка пэйджера при изменении
+    const before = totalPages;
+    updateTotalPagesAfterFetch(page, rows.length, (hdrTotal ?? bodyTotal), skip);
+    if (totalPages !== before) renderPager();   // перерисовываем только при изменении
+    highlightPager();
+
   }catch(e){
     console.error('Transactions update failed:', e);
     txBody.innerHTML = `<tr><td colspan="7" style="text-align:center; color: var(--subtle);">Ошибка загрузки</td></tr>`;
@@ -305,18 +348,17 @@ async function renderTransactionsPage(page){
 
 /* пэйджер */
 function gotoPage(p){
-  const newPage = Math.min(Math.max(1, p), TX_TOTAL_PAGES);
+  const newPage = Math.min(Math.max(1, p), totalPages);
   if (newPage === txPage) return;
   txPage = newPage;
   renderTransactionsPage(txPage);
-  highlightPager();
 }
-function buildPager(){
-  if (!tableCardEl) return;
+
+function ensurePagerRoot(){
+  if (!tableCardEl) return null;
   if (!pagerRoot){
     pagerRoot = document.createElement('div');
     pagerRoot.className = 'tx-pager';
-    // немножко инлайновых стилей, чтобы работало без CSS-кусочка
     Object.assign(pagerRoot.style, {
       display:'flex', flexWrap:'wrap', gap:'6px',
       borderTop:'1px solid var(--muted)', padding:'10px 14px',
@@ -324,57 +366,76 @@ function buildPager(){
     });
     const wrap = tableCardEl.querySelector('.table-wrap');
     (wrap?.parentNode || tableCardEl).appendChild(pagerRoot);
-  }
 
-  const makeBtn = (label, action, isArrow=false) => {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.textContent = label;
-    b.dataset.pageAction = action;
-    b.className = 'tx-pg' + (isArrow ? ' tx-pg--arrow' : '');
-    Object.assign(b.style, {
-      minWidth: isArrow ? '32px' : '36px',
-      height: '32px',
-      padding: '0 8px',
-      border: '1px solid var(--muted)',
-      borderRadius: '8px',
-      background: 'var(--btn)',
-      cursor: 'pointer',
-      font: 'inherit'
+    // делегирование кликов по кнопкам
+    pagerRoot.addEventListener('click', (e)=>{
+      const btn = e.target.closest('button');
+      if (!btn) return;
+      const act = btn.dataset.pageAction;
+      if (act === 'first') return gotoPage(1);
+      if (act === 'prev')  return gotoPage(txPage-1);
+      if (act === 'next')  return gotoPage(txPage+1);
+      if (act === 'last')  return gotoPage(totalPages);
+      if (act === 'page')  return gotoPage(Number(btn.dataset.pageIndex||1));
     });
-    b.addEventListener('mouseenter', ()=> b.style.background = 'var(--btn-hover)');
-    b.addEventListener('mouseleave', ()=> b.style.background = (b.dataset.active==='1' ? 'var(--btn-hover)' : 'var(--btn)'));
-    return b;
-  };
 
-  pagerRoot.innerHTML = '';
+    // стрелки на клавиатуре
+    document.addEventListener('keydown', (e)=>{
+      if (e.key === 'ArrowLeft')  gotoPage(txPage-1);
+      if (e.key === 'ArrowRight') gotoPage(txPage+1);
+    });
+  }
+  return pagerRoot;
+}
 
-  pagerRoot.append(makeBtn('«','first',true), makeBtn('‹','prev',true));
-  for (let i=1; i<=TX_TOTAL_PAGES; i++){
+function makeBtn(label, action, isArrow=false){
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.textContent = label;
+  b.dataset.pageAction = action;
+  b.className = 'tx-pg' + (isArrow ? ' tx-pg--arrow' : '');
+  Object.assign(b.style, {
+    minWidth: isArrow ? '32px' : '36px',
+    height: '32px',
+    padding: '0 8px',
+    border: '1px solid var(--muted)',
+    borderRadius: '8px',
+    background: 'var(--btn)',
+    cursor: 'pointer',
+    font: 'inherit'
+  });
+  b.addEventListener('mouseenter', ()=> b.style.background = 'var(--btn-hover)');
+  b.addEventListener('mouseleave', ()=> b.style.background = (b.dataset.active==='1' ? 'var(--btn-hover)' : 'var(--btn)'));
+  return b;
+}
+
+function renderPager(){
+  const root = ensurePagerRoot(); if (!root) return;
+
+  // не перерисовываем без необходимости
+  if (prevTotalPages === totalPages && root.dataset.rendered === '1'){
+    highlightPager(); return;
+  }
+  prevTotalPages = totalPages;
+
+  root.innerHTML = '';
+  root.append(makeBtn('«','first',true), makeBtn('‹','prev',true));
+
+  // создаём кнопки 1..totalPages (но не больше TX_MAX_PAGES)
+  const frag = document.createDocumentFragment();
+  const pages = Math.min(totalPages, TX_MAX_PAGES);
+  for (let i=1; i<=pages; i++){
     const b = makeBtn(String(i), 'page', false);
     b.dataset.pageIndex = String(i);
-    pagerRoot.appendChild(b);
+    frag.appendChild(b);
   }
-  pagerRoot.append(makeBtn('›','next',true), makeBtn('»','last',true));
+  root.appendChild(frag);
 
-  pagerRoot.addEventListener('click', (e)=>{
-    const btn = e.target.closest('button');
-    if (!btn) return;
-    const act = btn.dataset.pageAction;
-    if (act === 'first') return gotoPage(1);
-    if (act === 'prev')  return gotoPage(txPage-1);
-    if (act === 'next')  return gotoPage(txPage+1);
-    if (act === 'last')  return gotoPage(TX_TOTAL_PAGES);
-    if (act === 'page')  return gotoPage(Number(btn.dataset.pageIndex||1));
-  });
-
-  document.addEventListener('keydown', (e)=>{
-    if (e.key === 'ArrowLeft')  gotoPage(txPage-1);
-    if (e.key === 'ArrowRight') gotoPage(txPage+1);
-  });
-
+  root.append(makeBtn('›','next',true), makeBtn('»','last',true));
+  root.dataset.rendered = '1';
   highlightPager();
 }
+
 function highlightPager(){
   if (!pagerRoot) return;
   pagerRoot.querySelectorAll('button').forEach(b=>{
@@ -520,17 +581,11 @@ txBody?.addEventListener('click', (e)=>{
       </table>
     </div>`;
 
-  // вставляем после правил (диаграмма), затем итоги
   if (rulesCard.nextSibling) container.insertBefore(chartCard, rulesCard.nextSibling);
   else container.appendChild(chartCard);
   container.appendChild(totalsCard);
 
-  const COLORS = {
-    processing:'#F0E6DC',
-    done:'#E8DBCF',
-    alerted:'#E6D6C8',
-    reviewed:'#E1D2C3'
-  };
+  const COLORS = { processing:'#F0E6DC', done:'#E8DBCF', alerted:'#E6D6C8', reviewed:'#E1D2C3' };
 
   async function fetchStats(){
     const res = await fetch(`${API_BASE}/transactions/stats`);
@@ -630,6 +685,6 @@ txBody?.addEventListener('click', (e)=>{
 /* ===================== ИНИЦИАЛИЗАЦИЯ ===================== */
 (async function initPage(){
   await initRules();
-  buildPager();
+  renderPager();            // сначала 1 страница
   startTransactionsPolling();
 })();
