@@ -1,9 +1,11 @@
 'use strict';
 
-/* ===================== БАЗОВОЕ ===================== */
+/* ===================== НАСТРОЙКИ ===================== */
 const API_BASE = '/api/v1';
 
-/* ===================== RULES ===================== */
+/* =================================================================
+   БЛОК ПРАВИЛ
+================================================================= */
 const rulesList = document.querySelector('.rules-list');
 
 /* Модалки редактирования */
@@ -24,7 +26,7 @@ const addThresholdInput = document.getElementById('add-threshold-input');
 const addCancelBtn = document.getElementById('add-cancel-btn');
 const addSaveBtn = document.getElementById('add-save-btn');
 
-/* Состояние */
+/* Состояние правил */
 let RULES = [];
 let currentRuleId = null;
 
@@ -95,11 +97,12 @@ function ruleItemHTML(rule){
   `.trim();
 }
 
-/* Рендер + ограничение до 10 видимых (скролл дальше) */
+/* Рендер + ограничение до 10 видимых (остальное — скролл) */
 function renderRules(){
+  if (!rulesList) return;
   rulesList.innerHTML = [...RULES].sort((a,b)=>Number(a.id)-Number(b.id)).map(ruleItemHTML).join('\n');
 
-  // ограничение высоты ровно на 10 элементов
+  // ограничим высоту примерно на 10 элементов
   const items = rulesList.querySelectorAll('.rule-item');
   const visible = Math.min(10, items.length);
   if (items.length){
@@ -111,8 +114,8 @@ function renderRules(){
   }
 }
 
-/* Делегирование по кликам */
-rulesList.addEventListener('click', async (e)=>{
+/* Делегирование по кликам в списке правил */
+rulesList?.addEventListener('click', async (e)=>{
   const del = e.target.closest('.rule-delete');
   if (del){
     const id = del.dataset.rule;
@@ -138,7 +141,7 @@ rulesList.addEventListener('click', async (e)=>{
   }
   if (btn) openEditModal(btn.dataset.rule);
 });
-rulesList.addEventListener('keydown', (e)=>{
+rulesList?.addEventListener('keydown', (e)=>{
   const indicator = e.target.closest('.rule-status');
   const btn = e.target.closest('.rule-btn');
   if (indicator && btn && (e.key===' ' || e.key==='Spacebar' || e.key==='Enter')){
@@ -146,7 +149,7 @@ rulesList.addEventListener('keydown', (e)=>{
   }
 });
 
-/* Модалка редактирования */
+/* Модалки правил */
 function openEditModal(id){
   const rule = byId(id); if (!rule) return;
   currentRuleId = rule.id;
@@ -177,13 +180,12 @@ async function saveEditModal(){
     alert('Не удалось сохранить изменения');
   }
 }
-saveBtn.addEventListener('click', saveEditModal);
-cancelBtn.addEventListener('click', closeEditModal);
-editModal.addEventListener('click', (e)=>{ if (e.target.classList.contains('modal__backdrop')) closeEditModal(); });
-document.addEventListener('keydown', (e)=>{ if (e.key==='Escape' && editModal.classList.contains('is-open')) closeEditModal(); });
-thresholdInput.addEventListener('keydown', (e)=>{ if (e.key==='Enter') saveEditModal(); });
+saveBtn?.addEventListener('click', saveEditModal);
+cancelBtn?.addEventListener('click', closeEditModal);
+editModal?.addEventListener('click', (e)=>{ if (e.target.classList.contains('modal__backdrop')) closeEditModal(); });
+document.addEventListener('keydown', (e)=>{ if (e.key==='Escape' && editModal?.classList.contains('is-open')) closeEditModal(); });
+thresholdInput?.addEventListener('keydown', (e)=>{ if (e.key==='Enter') saveEditModal(); });
 
-/* Модалка добавления */
 function openAddModal(){
   addNameInput.value = '';
   addFieldSelect.value = 'timestamp';
@@ -208,7 +210,7 @@ addRuleBtn?.addEventListener('click', openAddModal);
 addSaveBtn?.addEventListener('click', saveAddModal);
 addCancelBtn?.addEventListener('click', closeAddModal);
 addModal?.addEventListener('click', (e)=>{ if (e.target.classList.contains('modal__backdrop')) closeAddModal(); });
-document.addEventListener('keydown', (e)=>{ if (e.key==='Escape' && addModal.classList.contains('is-open')) closeAddModal(); });
+document.addEventListener('keydown', (e)=>{ if (e.key==='Escape' && addModal?.classList.contains('is-open')) closeAddModal(); });
 addThresholdInput?.addEventListener('keydown', (e)=>{ if (e.key==='Enter') saveAddModal(); });
 
 async function initRules(){
@@ -219,26 +221,33 @@ async function initRules(){
   }catch(err){ console.error(err); alert('Не удалось загрузить правила'); }
 }
 
-/* ===================== ТРАНЗАКЦИИ + ДИН. ПАГИНАЦИЯ ===================== */
-const TX_PAGE_SIZE   = 10;
-const TX_MAX_PAGES   = 1000;
-const TX_POLL_MS     = 3000;
+/* =================================================================
+   ТРАНЗАКЦИИ: ЖИВАЯ ПАГИНАЦИЯ (10/стр, до 1000 стр), «В КОНЕЦ»
+================================================================= */
+const TX_PAGE_SIZE = 10;
+const TX_MAX_PAGES = 1000;
+const TX_POLL_MS   = 3000;
+
+let txPage = 1;
+
+// knownTotalPages — минимально известное кол-во страниц (растёт по мере поступления данных)
+let knownTotalPages = 1;
+// exactTotalPages  — точное число страниц (когда сможем вычислить)
+let exactTotalPages = null;
+
+const pageCache = new Map(); // page -> rows[]
 
 let txTimer = null;
 let txAbort = null;
-let txPage  = 1;
-let totalPages = 1;
-let prevTotalPages = 0;
 
 const txBody = document.getElementById('tx-body');
 const tableCardEl = document.querySelector('.table-card');
 let pagerRoot = null;
 
-/* Утилиты */
+/* Утилиты таблицы */
 function fmtAmount(v){ if (v == null || v === '') return ''; const n = Number(v); return Number.isFinite(n) ? n.toFixed(2) : String(v); }
 function safe(v){ return v == null ? '' : String(v); }
 
-/* Нормализация транзакции */
 function normalizeTx(raw){
   const t = raw?.transaction ? raw.transaction : raw;
   const p = t?.payload || {};
@@ -265,47 +274,6 @@ function txRowHTML(raw){
     <td>${safe(tx.status)}</td>
   </tr>`;
 }
-
-/* попробуем разные схемы пагинации у бэка */
-async function fetchTransactionsPage(page){
-  if (txAbort) txAbort.abort();
-  txAbort = new AbortController();
-
-  const size = TX_PAGE_SIZE;
-  const skip = (page - 1) * size;
-
-  const variants = [
-    `${API_BASE}/transactions/?skip=${skip}&limit=${size}`,           // skip+limit
-    `${API_BASE}/transactions/?offset=${skip}&limit=${size}`,         // offset+limit
-    `${API_BASE}/transactions/?page=${page}&limit=${size}`            // page+limit
-  ];
-
-  // гоняем по вариантам пока не получим данные
-  let lastErr = null, data = null, res = null, used = null;
-  for (let i=0;i<variants.length;i++){
-    try{
-      res = await fetch(variants[i], { signal: txAbort.signal });
-      if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
-      data = await res.json();
-      used = i; break;
-    }catch(e){ lastErr = e; }
-  }
-  if (data == null) throw lastErr || new Error('transactions fetch error');
-
-  // нормализуем ответ
-  const items = Array.isArray(data) ? data
-              : Array.isArray(data.items) ? data.items
-              : Array.isArray(data.data) ? data.data
-              : [];
-
-  // total из заголовка / тела, если есть
-  const hdrTotal = res?.headers ? Number(res.headers.get('X-Total-Count') || res.headers.get('X-Total') || '') : NaN;
-  const bodyTotal = Number(data.total ?? data.count ?? '');
-
-  return { items, totals: Number.isFinite(hdrTotal) ? hdrTotal : (Number.isFinite(bodyTotal) ? bodyTotal : null), skip, usedVariant: used ?? 0 };
-}
-
-/* сортировка по времени (на всякий случай) */
 function sortByTimestampDesc(list){
   return [...list].sort((a,b)=>{
     const aN = normalizeTx(a), bN = normalizeTx(b);
@@ -314,56 +282,141 @@ function sortByTimestampDesc(list){
   });
 }
 
-/* Пересчёт totalPages после каждого фетча */
-function updateTotalPagesAfterFetch(page, len, totals, skip){
+/* Фетч страницы (пробуем skip/offset/page), возвращаем данные + total-хинт */
+async function fetchPageFromServer(page){
+  if (txAbort) txAbort.abort();
+  txAbort = new AbortController();
+
   const size = TX_PAGE_SIZE;
+  const skip = (page - 1) * size;
 
-  if (Number.isFinite(totals)) {
-    totalPages = Math.max(1, Math.min(TX_MAX_PAGES, Math.ceil(totals / size)));
-    return;
-  }
+  const variants = [
+    `${API_BASE}/transactions/?skip=${skip}&limit=${size}`,
+    `${API_BASE}/transactions/?offset=${skip}&limit=${size}`,
+    `${API_BASE}/transactions/?page=${page}&limit=${size}`,
+  ];
 
-  if (len < size) {
-    const approxTotal = skip + len;
-    totalPages = Math.max(1, Math.min(TX_MAX_PAGES, Math.ceil(approxTotal / size)));
-    return;
+  let data=null, res=null, lastErr=null;
+  for (const url of variants){
+    try{
+      res = await fetch(url, { signal: txAbort.signal });
+      if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+      data = await res.json();
+      break;
+    }catch(e){ lastErr = e; }
   }
+  if (data == null) throw lastErr || new Error('transactions fetch error');
 
-  // len == size → явно есть хотя бы еще одна страница после текущей
-  if (page >= totalPages && totalPages < TX_MAX_PAGES) {
-    totalPages = page + 1;
-  }
+  const items = Array.isArray(data) ? data
+              : Array.isArray(data.items) ? data.items
+              : Array.isArray(data.data) ? data.data
+              : [];
+
+  const rows = sortByTimestampDesc(items);
+
+  // тотал из заголовков/тела, если бэк его отдаёт
+  let hdrTotal = null;
+  try {
+    const v = res?.headers?.get('X-Total-Count') || res?.headers?.get('X-Total');
+    if (v != null) hdrTotal = Number(v);
+    if (!Number.isFinite(hdrTotal)) hdrTotal = null;
+  } catch {}
+  const bodyTotal = Number(data.total ?? data.count ?? '');
+  const totalHint = Number.isFinite(bodyTotal) ? bodyTotal : hdrTotal;
+
+  return { rows, totalHint, skip };
 }
 
-/* рендер одной страницы */
-async function renderTransactionsPage(page){
-  if (!txBody) return;
+/* Отрисовка и поддержка числа страниц */
+async function renderPage(page){
+  // из кэша или сетки
+  let cached = pageCache.get(page);
+  let totalHint = null, skip = (page-1)*TX_PAGE_SIZE;
+
+  if (!cached){
+    const resp = await fetchPageFromServer(page);
+    cached = resp.rows;
+    totalHint = resp.totalHint;
+    skip = resp.skip;
+    pageCache.set(page, cached);
+  }
+
+  // рисуем
+  txBody.innerHTML = cached.length
+    ? cached.map(txRowHTML).join('')
+    : `<tr><td colspan="7" style="text-align:center; color: var(--subtle);">Нет данных</td></tr>`;
+
+  // если сервер сообщил total — зафиксируем точное
+  if (Number.isFinite(totalHint)){
+    const pages = Math.max(1, Math.ceil(totalHint / TX_PAGE_SIZE));
+    exactTotalPages  = Math.min(pages, TX_MAX_PAGES);
+    knownTotalPages  = Math.max(knownTotalPages, exactTotalPages);
+    renderPager(); highlightPager(); return;
+  }
+
+  // иначе «появление» страниц по факту
+  if (cached.length === TX_PAGE_SIZE){
+    // на этой странице ровно 10 — значит потенциально есть следующая
+    if (page + 1 > knownTotalPages && knownTotalPages < TX_MAX_PAGES){
+      knownTotalPages = page + 1;
+      renderPager();
+    }
+    // уточним «в конец» фоном
+    if (exactTotalPages == null) discoverTotalPages();
+  } else {
+    // страница неполная — это последняя
+    exactTotalPages = page;
+    knownTotalPages = Math.max(knownTotalPages, exactTotalPages);
+    renderPager();
+  }
+  highlightPager();
+}
+
+/* Поиск последней страницы (экспонента + бинарный) */
+let discovering = false;
+async function discoverTotalPages(){
+  if (discovering || exactTotalPages != null) return;
+  discovering = true;
   try{
-    const { items, totals, skip } = await fetchTransactionsPage(page);
-    const rows = sortByTimestampDesc(items);
-    txBody.innerHTML = rows.length
-      ? rows.map(txRowHTML).join('')
-      : `<tr><td colspan="7" style="text-align:center; color: var(--subtle);">Нет данных</td></tr>`;
+    let lo = 1;
+    let hi = Math.max(knownTotalPages, 2);
 
-    const before = totalPages;
-    updateTotalPagesAfterFetch(page, rows.length, totals, skip);
-    if (totalPages !== before) renderPager();
+    let list = pageCache.get(hi) || (await fetchPageFromServer(hi)).rows;
+    pageCache.set(hi, list);
+
+    while (list.length === TX_PAGE_SIZE && hi < TX_MAX_PAGES){
+      lo = hi;
+      hi = Math.min(TX_MAX_PAGES, hi * 2);
+      list = pageCache.get(hi) || (await fetchPageFromServer(hi)).rows;
+      pageCache.set(hi, list);
+    }
+
+    // бинарный поиск первой неполной страницы
+    let left = lo + 1, right = hi, lastFull = lo;
+    while (left <= right){
+      const mid = Math.floor((left + right) / 2);
+      const midList = pageCache.get(mid) || (await fetchPageFromServer(mid)).rows;
+      pageCache.set(mid, midList);
+
+      if (midList.length === TX_PAGE_SIZE){ lastFull = mid; left = mid + 1; }
+      else { right = mid - 1; }
+    }
+
+    const next = pageCache.get(lastFull + 1) || (await fetchPageFromServer(lastFull + 1)).rows;
+    pageCache.set(lastFull + 1, next);
+
+    exactTotalPages = next.length < TX_PAGE_SIZE ? (lastFull + 1) : Math.min(TX_MAX_PAGES, lastFull + 2);
+    knownTotalPages = Math.max(knownTotalPages, exactTotalPages);
+    renderPager();
     highlightPager();
-
   }catch(e){
-    console.error('Transactions update failed:', e);
-    txBody.innerHTML = `<tr><td colspan="7" style="text-align:center; color: var(--subtle);">Ошибка загрузки</td></tr>`;
+    console.warn('discoverTotalPages failed:', e);
+  }finally{
+    discovering = false;
   }
 }
 
-/* пэйджер */
-function gotoPage(p){
-  const newPage = Math.min(Math.max(1, p), totalPages);
-  if (newPage === txPage) return;
-  txPage = newPage;
-  renderTransactionsPage(txPage);
-}
-
+/* Пейджер */
 function ensurePagerRoot(){
   if (!tableCardEl) return null;
   if (!pagerRoot){
@@ -378,94 +431,119 @@ function ensurePagerRoot(){
     (wrap?.parentNode || tableCardEl).appendChild(pagerRoot);
 
     pagerRoot.addEventListener('click', (e)=>{
-      const btn = e.target.closest('button[data-page-action]');
+      const btn = e.target.closest('button[data-page-action],button[data-page-index],span[data-page-index]');
       if (!btn) return;
-      const act = btn.dataset.pageAction;
-      if (act === 'first') return gotoPage(1);
-      if (act === 'prev')  return gotoPage(txPage-1);
-      if (act === 'next')  return gotoPage(txPage+1);
-      if (act === 'last')  return gotoPage(totalPages);
-      if (act === 'page')  return gotoPage(Number(btn.dataset.pageIndex||1));
+
+      if (btn.dataset.pageAction === 'first') return gotoPage(1);
+      if (btn.dataset.pageAction === 'prev')  return gotoPage(txPage - 1);
+      if (btn.dataset.pageAction === 'next')  return gotoPage(txPage + 1);
+      if (btn.dataset.pageAction === 'last'){
+        if (exactTotalPages != null) gotoPage(exactTotalPages);
+        else discoverTotalPages().then(()=> { if (exactTotalPages) gotoPage(exactTotalPages); });
+        return;
+      }
+
+      const idx = Number(btn.dataset.pageIndex || 1);
+      gotoPage(idx);
     });
 
-    // стрелки на клавиатуре
     document.addEventListener('keydown', (e)=>{
-      if (e.key === 'ArrowLeft')  gotoPage(txPage-1);
-      if (e.key === 'ArrowRight') gotoPage(txPage+1);
+      if (e.key === 'ArrowLeft')  gotoPage(txPage - 1);
+      if (e.key === 'ArrowRight') gotoPage(txPage + 1);
     });
   }
   return pagerRoot;
 }
 
-function makeBtn(label, action, isArrow=false){
-  const b = document.createElement('button');
-  b.type = 'button';
-  b.textContent = label;
-  b.dataset.pageAction = action;
-  b.className = 'tx-pg' + (isArrow ? ' tx-pg--arrow' : '');
-  Object.assign(b.style, {
-    minWidth: isArrow ? '28px' : '30px',
-    height: '30px',
-    padding: '0 8px',
-    border: '1px solid var(--muted)',
-    borderRadius: '8px',
-    background: 'var(--btn)',
-    cursor: 'pointer',
-    font: 'inherit',
-    fontWeight: '400'
+function makeBtn(label, {action=null, index=null, disabled=false, current=false}={}){
+  const el = document.createElement(disabled ? 'span' : 'button');
+  el.textContent = label;
+  if (!disabled) el.type = 'button';
+  if (action) el.dataset.pageAction = action;
+  if (index)  el.dataset.pageIndex  = String(index);
+  Object.assign(el.style, {
+    minWidth:'26px', height:'28px', padding:'0 6px',
+    border:'1px solid var(--muted)', borderRadius:'8px',
+    background: current ? 'var(--btn-hover)' : 'var(--btn)',
+    cursor: disabled ? 'default' : 'pointer',
+    font:'inherit', fontSize:'13px', lineHeight:'1',
+    fontWeight: current ? '600' : '400'
   });
-  b.addEventListener('mouseenter', ()=> b.style.background = 'var(--btn-hover)');
-  b.addEventListener('mouseleave', ()=> b.style.background = (b.dataset.active==='1' ? 'var(--btn-hover)' : 'var(--btn)'));
-  return b;
+  return el;
 }
 
 function renderPager(){
   const root = ensurePagerRoot(); if (!root) return;
 
-  // полностью пересобираем
+  const pages = exactTotalPages ?? knownTotalPages;
+  const total = Math.max(1, Math.min(TX_MAX_PAGES, pages));
+
   root.innerHTML = '';
-  root.append(makeBtn('«','first',true), makeBtn('‹','prev',true));
+  root.append(
+    makeBtn('«', {action:'first'}),
+    makeBtn('‹', {action:'prev'})
+  );
 
-  const frag = document.createDocumentFragment();
-  const pages = Math.min(totalPages, TX_MAX_PAGES);
-  for (let i=1; i<=pages; i++){
-    const b = makeBtn(String(i), 'page', false);
-    b.dataset.pageIndex = String(i);
-    frag.appendChild(b);
+  // если страниц немного — показываем все; если много — компактный вид
+  if (total <= 100){
+    for (let i=1;i<=total;i++)
+      root.append(makeBtn(String(i), {index:i, current:i===txPage}));
+  } else {
+    const add = (i)=> root.append(makeBtn(String(i), {index:i, current:i===txPage}));
+    add(1); add(2); add(3);
+    root.append(makeBtn('…', {disabled:true}));
+    const start = Math.max(4, txPage-2);
+    const end   = Math.min(total-3, txPage+2);
+    for (let i=start; i<=end; i++) add(i);
+    root.append(makeBtn('…', {disabled:true}));
+    add(total-2); add(total-1); add(total);
   }
-  root.appendChild(frag);
 
-  root.append(makeBtn('›','next',true), makeBtn('»','last',true));
-  highlightPager();
+  root.append(
+    makeBtn('›', {action:'next'}),
+    makeBtn('»', {action:'last'})
+  );
 }
 
 function highlightPager(){
   if (!pagerRoot) return;
-  pagerRoot.querySelectorAll('button').forEach(b=>{
-    const idx = Number(b.dataset.pageIndex||0);
-    const active = (idx && idx === txPage);
-    b.dataset.active = active ? '1' : '0';
-    b.style.background = active ? 'var(--btn-hover)' : 'var(--btn)';
-    b.style.fontWeight = active ? '600' : '400';
-    if (active) b.setAttribute('aria-current','page'); else b.removeAttribute('aria-current');
+  pagerRoot.querySelectorAll('[data-page-index]').forEach(el=>{
+    const i = Number(el.dataset.pageIndex);
+    const current = (i === txPage);
+    el.style.background = current ? 'var(--btn-hover)' : 'var(--btn)';
+    el.style.fontWeight = current ? '600' : '400';
+    if (current) el.setAttribute('aria-current','page'); else el.removeAttribute('aria-current');
   });
 }
 
-/* автообновление текущей страницы */
-function startTransactionsPolling(){
-  stopTransactionsPolling();
-  renderTransactionsPage(txPage);
-  txTimer = setInterval(()=>renderTransactionsPage(txPage), TX_POLL_MS);
-}
-function stopTransactionsPolling(){
-  if (txTimer){ clearInterval(txTimer); txTimer=null; }
-  if (txAbort){ txAbort.abort(); txAbort=null; }
+function gotoPage(p){
+  const bound = exactTotalPages ?? knownTotalPages;
+  const clamped = Math.max(1, Math.min(p, bound));
+  if (clamped === txPage) return;
+  txPage = clamped;
+  renderPage(txPage);
 }
 
-document.addEventListener('visibilitychange', ()=>{
-  if (document.visibilityState === 'visible') startTransactionsPolling();
-  else stopTransactionsPolling();
-});
+/* Поллинг текущей страницы */
+async function updateCurrentPage(){
+  try{
+    pageCache.delete(txPage); // чтобы подтянуть свежие строки
+    await renderPage(txPage);
+  }catch(e){
+    console.error('Transactions update failed:', e);
+    txBody.innerHTML = `<tr><td colspan="7" style="text-align:center; color: var(--subtle);">Ошибка загрузки</td></tr>`;
+  }
+}
+function startTransactions(){
+  stopTransactions();
+  renderPager();
+  renderPage(txPage);
+  txTimer = setInterval(updateCurrentPage, TX_POLL_MS);
+}
+function stopTransactions(){
+  if (txTimer){ clearInterval(txTimer); txTimer = null; }
+  if (txAbort){ txAbort.abort(); txAbort = null; }
+}
 
 /* переход в детали по клику */
 txBody?.addEventListener('click', (e)=>{
@@ -475,8 +553,10 @@ txBody?.addEventListener('click', (e)=>{
   if (txId) window.location.href = `/api/v1/admin/transactions?tx_id=${encodeURIComponent(txId)}`;
 });
 
-/* ===================== КНОПКА "СКАЧАТЬ" ===================== */
-(function setupExportSimple(){
+/* =================================================================
+   КНОПКА «СКАЧАТЬ» + МОДАЛКА
+================================================================= */
+(function setupExport(){
   const REDIS_LIMIT = 10000;
   const DB_LIMIT_ALL = 5000000;
 
@@ -490,8 +570,20 @@ txBody?.addEventListener('click', (e)=>{
 
   const titleText = header.textContent.trim() || 'Транзакции';
   header.textContent = '';
-  header.appendChild(Object.assign(document.createElement('span'), { textContent: titleText }));
 
+  const titleSpan = document.createElement('span');
+  titleSpan.textContent = titleText;
+  header.appendChild(titleSpan);
+
+  // кнопка «История логов»
+  const logsA = document.createElement('a');
+  logsA.textContent = 'История логов';
+  logsA.href = '/static/logs.html';
+  logsA.className = 'btn';
+  logsA.style.marginRight = '8px';
+  header.appendChild(logsA);
+
+  // «Скачать»
   const linkBtn = document.createElement('button');
   Object.assign(linkBtn, { type:'button', textContent:'Скачать' });
   Object.assign(linkBtn.style, {
@@ -500,6 +592,7 @@ txBody?.addEventListener('click', (e)=>{
   });
   header.appendChild(linkBtn);
 
+  // модалка
   const modal = document.createElement('div');
   modal.className = 'modal';
   modal.id = 'export-modal';
@@ -517,33 +610,28 @@ txBody?.addEventListener('click', (e)=>{
     </div>`;
   document.body.appendChild(modal);
 
-  function openModal(){ modal.classList.add('is-open'); modal.setAttribute('aria-hidden','false'); }
-  function closeModal(){ modal.classList.remove('is-open'); modal.setAttribute('aria-hidden','true'); }
-  function buildUrl({source, limit}){
+  const open = ()=>{ modal.classList.add('is-open'); modal.setAttribute('aria-hidden','false'); };
+  const close= ()=>{ modal.classList.remove('is-open'); modal.setAttribute('aria-hidden','true'); };
+  const buildUrl = ({source, limit})=>{
     const u = new URL(`${API_BASE}/admin/export/csv`, window.location.origin);
     u.searchParams.set('source', source);
     u.searchParams.set('limit', String(limit));
     return u.toString().replace(window.location.origin,'');
-  }
-  function download(url){ window.location.href = url; }
+  };
+  const download = (url)=>{ window.location.href = url; };
 
-  linkBtn.addEventListener('click', openModal);
-  modal.addEventListener('click', (e)=>{ if (e.target.matches('.modal__backdrop,[data-close]')) closeModal(); });
-  document.addEventListener('keydown', (e)=>{ if (e.key==='Escape' && modal.classList.contains('is-open')) closeModal(); });
-  modal.querySelector('#export-cancel').addEventListener('click', closeModal);
-
-  modal.querySelector('#export-last').addEventListener('click', ()=>{
-    download(buildUrl({ source:'redis', limit: REDIS_LIMIT }));
-    closeModal();
-  });
-  modal.querySelector('#export-all').addEventListener('click', ()=>{
-    download(buildUrl({ source:'db', limit: DB_LIMIT_ALL }));
-    closeModal();
-  });
+  linkBtn.addEventListener('click', open);
+  modal.addEventListener('click', (e)=>{ if (e.target.matches('.modal__backdrop,[data-close]')) close(); });
+  document.addEventListener('keydown', (e)=>{ if (e.key==='Escape' && modal.classList.contains('is-open')) close(); });
+  modal.querySelector('#export-cancel').addEventListener('click', close);
+  modal.querySelector('#export-last').addEventListener('click', ()=>{ download(buildUrl({source:'redis', limit: REDIS_LIMIT})); close(); });
+  modal.querySelector('#export-all').addEventListener('click',  ()=>{ download(buildUrl({source:'db', limit: DB_LIMIT_ALL})); close();  });
 })();
 
-/* ===================== СТАТИСТИКА (диаграмма + итоги) ===================== */
-(function setupStats2x2(){
+/* =================================================================
+   СТАТИСТИКА (диаграмма + итоги) — заметная разница 0 vs 2
+================================================================= */
+(function setupStats(){
   const POLL_MS = 5000;
 
   const ORDER = [
@@ -553,6 +641,7 @@ txBody?.addEventListener('click', (e)=>{
     ['reviewed','Проверено']
   ];
 
+  // чистим возможные старые вставки
   document.querySelectorAll('.stats-chart-card,.rules-stats-card').forEach(n=>n.remove());
 
   const container = document.querySelector('.page__container') || document.querySelector('.container');
@@ -610,9 +699,9 @@ txBody?.addEventListener('click', (e)=>{
     barsEl.innerHTML = '';
     labelsEl.innerHTML = '';
 
-    const areaHeight = 200;          // полезная высота в px
-    const zeroPx     = 6;            // тонкая «черта» для нулевых
-    const minNonZero = 24;           // мин. высота для отличимости 1-2 от 0
+    const areaHeight = 200; // полезная высота
+    const zeroPx     = 6;   // нулевой — тонкая полоска
+    const minNonZero = 34;  // любой ненулевой — минимум 34px (чётко выше нуля)
 
     ORDER.forEach(([key, ru], i)=>{
       const v = vals[i];
@@ -621,7 +710,6 @@ txBody?.addEventListener('click', (e)=>{
       const wrap = document.createElement('div');
       wrap.style.cssText = 'flex:1 1 0;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;';
 
-      // сам столбец
       const bar = document.createElement('div');
       bar.style.cssText = `
         width: 100%;
@@ -629,22 +717,16 @@ txBody?.addEventListener('click', (e)=>{
         height: ${hPx}px;
         background: ${COLORS[key] || '#E8DBCF'};
         border: 1px solid var(--muted);
-        border-radius: 0;
+        border-radius: 0; /* без скруглений */
         box-shadow: inset 0 4px 10px rgba(0,0,0,.04);
         display:flex;align-items:flex-end;justify-content:center;`;
 
-      // чип со значением — ВСЕГДА виден
       const chip = document.createElement('div');
       chip.textContent = v;
-      chip.style.cssText = `
-        margin:${hPx >= 32 ? '8px' : '8px 0 0 0'};
-        padding:2px 8px;
-        font-size:12px;
-        background:#fff;border:1px solid var(--muted);border-radius:8px;`;
-      if (hPx >= 32) {
-        bar.appendChild(chip);   // внутрь, если столбец достаточно высокий
-      } else {
-        // под столбец, если он низкий
+      chip.style.cssText = 'margin:8px;padding:2px 8px;font-size:12px;background:#fff;border:1px solid var(--muted);border-radius:8px;';
+
+      if (hPx >= 32) { bar.appendChild(chip); }
+      else {
         const spacer = document.createElement('div');
         spacer.style.height = `${32 - hPx}px`;
         wrap.appendChild(spacer);
@@ -689,21 +771,29 @@ txBody?.addEventListener('click', (e)=>{
   start();
 })();
 
-/* ===================== ССЫЛКА НА ЛОГИ ===================== */
-(function addLogsLink(){
+/* =================================================================
+   ССЫЛКА НА ЛОГИ (дублируем на случай, если хедер еще не модифицирован)
+================================================================= */
+(function addLogsLinkFallback(){
   const head = document.querySelector('.table-header#table-title') || document.querySelector('.table-header');
   if (!head) return;
+  if (head.querySelector('a[href="/static/logs.html"]')) return;
   const a = document.createElement('a');
   a.textContent = 'История логов';
   a.href = '/static/logs.html';
   a.className = 'btn';
-  a.style.marginRight = '8px';
+  a.style.marginLeft = '8px';
   head.appendChild(a);
 })();
 
-/* ===================== ИНИЦИАЛИЗАЦИЯ ===================== */
+/* =================================================================
+   СТАРТ
+================================================================= */
 (async function initPage(){
   await initRules();
-  renderPager();            // стартовый пэйджер
-  startTransactionsPolling();
+  startTransactions();
+  document.addEventListener('visibilitychange', ()=>{
+    if (document.visibilityState === 'visible') startTransactions();
+    else stopTransactions();
+  });
 })();
