@@ -99,12 +99,12 @@ function ruleItemHTML(rule){
 function renderRules(){
   rulesList.innerHTML = [...RULES].sort((a,b)=>Number(a.id)-Number(b.id)).map(ruleItemHTML).join('\n');
 
-  // ограничиваем контейнер высотой ~10 элементов
+  // ограничение высоты ровно на 10 элементов
   const items = rulesList.querySelectorAll('.rule-item');
   const visible = Math.min(10, items.length);
   if (items.length){
-    const firstH = items[0].getBoundingClientRect().height || 52;
-    const gap = parseFloat(getComputedStyle(rulesList).gap || '8');
+    const firstH = items[0].getBoundingClientRect().height || 56;
+    const gap = parseFloat(getComputedStyle(rulesList).gap || '12');
     const totalH = visible * firstH + (visible - 1) * gap;
     rulesList.style.maxHeight = `${totalH}px`;
     rulesList.style.overflowY = items.length > 10 ? 'auto' : 'hidden';
@@ -266,86 +266,90 @@ function txRowHTML(raw){
   </tr>`;
 }
 
-/* попытка достать общий total отдельным запросом */
-async function fetchTotalFallback(){
-  try{
-    const r = await fetch(`${API_BASE}/transactions/count`);
-    if (!r.ok) return null;
-    const j = await r.json().catch(()=> ({}));
-    const n = Number(j.total ?? j.count ?? j.value ?? j);
-    return Number.isFinite(n) ? n : null;
-  }catch{ return null; }
-}
-
-/* API: страница + возможный total из разных мест */
+/* попробуем разные схемы пагинации у бэка */
 async function fetchTransactionsPage(page){
   if (txAbort) txAbort.abort();
   txAbort = new AbortController();
 
-  const skip = (page - 1) * TX_PAGE_SIZE;
-  const url  = `${API_BASE}/transactions/?skip=${skip}&limit=${TX_PAGE_SIZE}`;
-  const res  = await fetch(url, { signal: txAbort.signal });
-  if (!res.ok){
-    const t = await res.text().catch(()=> '');
-    throw new Error(`${res.status} ${res.statusText}: ${t || 'transactions fetch error'}`);
+  const size = TX_PAGE_SIZE;
+  const skip = (page - 1) * size;
+
+  const variants = [
+    `${API_BASE}/transactions/?skip=${skip}&limit=${size}`,           // skip+limit
+    `${API_BASE}/transactions/?offset=${skip}&limit=${size}`,         // offset+limit
+    `${API_BASE}/transactions/?page=${page}&limit=${size}`            // page+limit
+  ];
+
+  // гоняем по вариантам пока не получим данные
+  let lastErr = null, data = null, res = null, used = null;
+  for (let i=0;i<variants.length;i++){
+    try{
+      res = await fetch(variants[i], { signal: txAbort.signal });
+      if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+      data = await res.json();
+      used = i; break;
+    }catch(e){ lastErr = e; }
   }
+  if (data == null) throw lastErr || new Error('transactions fetch error');
 
-  const hdrTotal = Number(res.headers.get('X-Total-Count') || res.headers.get('X-Total') || '');
-  const data = await res.json();
+  // нормализуем ответ
+  const items = Array.isArray(data) ? data
+              : Array.isArray(data.items) ? data.items
+              : Array.isArray(data.data) ? data.data
+              : [];
 
-  let items = Array.isArray(data) ? data
-            : Array.isArray(data.items) ? data.items
-            : Array.isArray(data.data) ? data.data
-            : [];
+  // total из заголовка / тела, если есть
+  const hdrTotal = res?.headers ? Number(res.headers.get('X-Total-Count') || res.headers.get('X-Total') || '') : NaN;
   const bodyTotal = Number(data.total ?? data.count ?? '');
 
-  return { items, totalFromHeader: Number.isFinite(hdrTotal) ? hdrTotal : null, totalFromBody: Number.isFinite(bodyTotal) ? bodyTotal : null, skip };
+  return { items, totals: Number.isFinite(hdrTotal) ? hdrTotal : (Number.isFinite(bodyTotal) ? bodyTotal : null), skip, usedVariant: used ?? 0 };
 }
 
-/* если сервер не отдаёт total — аккуратно выясняем, есть ли следующая страница */
-async function probeHasNext(currentPage){
-  const next = currentPage + 1;
-  if (next > TX_MAX_PAGES) return false;
-  const skip = (next - 1) * TX_PAGE_SIZE;
-  const url  = `${API_BASE}/transactions/?skip=${skip}&limit=1`;
-  try{
-    const r = await fetch(url);
-    if (!r.ok) return false;
-    const j = await r.json();
-    const arr = Array.isArray(j) ? j
-             : Array.isArray(j.items) ? j.items
-             : Array.isArray(j.data) ? j.data : [];
-    return arr.length > 0;
-  }catch{ return false; }
+/* сортировка по времени (на всякий случай) */
+function sortByTimestampDesc(list){
+  return [...list].sort((a,b)=>{
+    const aN = normalizeTx(a), bN = normalizeTx(b);
+    const ta = Date.parse(aN.timestamp||'')||0, tb = Date.parse(bN.timestamp||'')||0;
+    return tb - ta;
+  });
 }
 
-/* рендер одной страницы + пересчёт страниц */
+/* Пересчёт totalPages после каждого фетча */
+function updateTotalPagesAfterFetch(page, len, totals, skip){
+  const size = TX_PAGE_SIZE;
+
+  if (Number.isFinite(totals)) {
+    totalPages = Math.max(1, Math.min(TX_MAX_PAGES, Math.ceil(totals / size)));
+    return;
+  }
+
+  if (len < size) {
+    const approxTotal = skip + len;
+    totalPages = Math.max(1, Math.min(TX_MAX_PAGES, Math.ceil(approxTotal / size)));
+    return;
+  }
+
+  // len == size → явно есть хотя бы еще одна страница после текущей
+  if (page >= totalPages && totalPages < TX_MAX_PAGES) {
+    totalPages = page + 1;
+  }
+}
+
+/* рендер одной страницы */
 async function renderTransactionsPage(page){
   if (!txBody) return;
   try{
-    const { items, totalFromHeader, totalFromBody, skip } = await fetchTransactionsPage(page);
-    const rows = items.map(normalizeTx).sort((a,b)=> (Date.parse(b.timestamp||'')||0)-(Date.parse(a.timestamp||'')||0));
+    const { items, totals, skip } = await fetchTransactionsPage(page);
+    const rows = sortByTimestampDesc(items);
     txBody.innerHTML = rows.length
       ? rows.map(txRowHTML).join('')
       : `<tr><td colspan="7" style="text-align:center; color: var(--subtle);">Нет данных</td></tr>`;
 
-    // пересчёт totalPages
-    let totalCount = totalFromHeader ?? totalFromBody ?? null;
-    if (totalCount == null){
-      // если страница полная — точно есть хотя бы следующая
-      if (rows.length === TX_PAGE_SIZE){
-        const hasNext = await probeHasNext(page);
-        if (hasNext) totalPages = Math.min(TX_MAX_PAGES, page + 1);
-        else totalPages = Math.max(1, Math.min(TX_MAX_PAGES, Math.ceil((skip + rows.length) / TX_PAGE_SIZE)));
-      } else {
-        totalPages = Math.max(1, Math.min(TX_MAX_PAGES, Math.ceil((skip + rows.length) / TX_PAGE_SIZE)));
-      }
-    } else {
-      totalPages = Math.max(1, Math.min(TX_MAX_PAGES, Math.ceil(totalCount / TX_PAGE_SIZE)));
-    }
-
-    if (totalPages !== prevTotalPages){ renderPager(); prevTotalPages = totalPages; }
+    const before = totalPages;
+    updateTotalPagesAfterFetch(page, rows.length, totals, skip);
+    if (totalPages !== before) renderPager();
     highlightPager();
+
   }catch(e){
     console.error('Transactions update failed:', e);
     txBody.innerHTML = `<tr><td colspan="7" style="text-align:center; color: var(--subtle);">Ошибка загрузки</td></tr>`;
@@ -368,14 +372,13 @@ function ensurePagerRoot(){
     Object.assign(pagerRoot.style, {
       display:'flex', flexWrap:'wrap', gap:'6px',
       borderTop:'1px solid var(--muted)', padding:'10px 14px',
-      justifyContent:'center', background:'var(--card)'
+      justifyContent:'center', background:'var(--card)', userSelect:'none'
     });
     const wrap = tableCardEl.querySelector('.table-wrap');
     (wrap?.parentNode || tableCardEl).appendChild(pagerRoot);
 
-    // делегирование кликов
     pagerRoot.addEventListener('click', (e)=>{
-      const btn = e.target.closest('button');
+      const btn = e.target.closest('button[data-page-action]');
       if (!btn) return;
       const act = btn.dataset.pageAction;
       if (act === 'first') return gotoPage(1);
@@ -385,7 +388,7 @@ function ensurePagerRoot(){
       if (act === 'page')  return gotoPage(Number(btn.dataset.pageIndex||1));
     });
 
-    // стрелки клавиатуры
+    // стрелки на клавиатуре
     document.addEventListener('keydown', (e)=>{
       if (e.key === 'ArrowLeft')  gotoPage(txPage-1);
       if (e.key === 'ArrowRight') gotoPage(txPage+1);
@@ -402,14 +405,14 @@ function makeBtn(label, action, isArrow=false){
   b.className = 'tx-pg' + (isArrow ? ' tx-pg--arrow' : '');
   Object.assign(b.style, {
     minWidth: isArrow ? '28px' : '30px',
-    height: '28px',
-    padding: '0 6px',
+    height: '30px',
+    padding: '0 8px',
     border: '1px solid var(--muted)',
     borderRadius: '8px',
     background: 'var(--btn)',
     cursor: 'pointer',
     font: 'inherit',
-    fontWeight: '400'      // не жирные
+    fontWeight: '400'
   });
   b.addEventListener('mouseenter', ()=> b.style.background = 'var(--btn-hover)');
   b.addEventListener('mouseleave', ()=> b.style.background = (b.dataset.active==='1' ? 'var(--btn-hover)' : 'var(--btn)'));
@@ -418,11 +421,13 @@ function makeBtn(label, action, isArrow=false){
 
 function renderPager(){
   const root = ensurePagerRoot(); if (!root) return;
+
+  // полностью пересобираем
   root.innerHTML = '';
   root.append(makeBtn('«','first',true), makeBtn('‹','prev',true));
 
-  const pages = Math.min(totalPages, TX_MAX_PAGES);
   const frag = document.createDocumentFragment();
+  const pages = Math.min(totalPages, TX_MAX_PAGES);
   for (let i=1; i<=pages; i++){
     const b = makeBtn(String(i), 'page', false);
     b.dataset.pageIndex = String(i);
@@ -487,7 +492,6 @@ txBody?.addEventListener('click', (e)=>{
   header.textContent = '';
   header.appendChild(Object.assign(document.createElement('span'), { textContent: titleText }));
 
-  // «Скачать» (как линк)
   const linkBtn = document.createElement('button');
   Object.assign(linkBtn, { type:'button', textContent:'Скачать' });
   Object.assign(linkBtn.style, {
@@ -496,7 +500,6 @@ txBody?.addEventListener('click', (e)=>{
   });
   header.appendChild(linkBtn);
 
-  // модалка
   const modal = document.createElement('div');
   modal.className = 'modal';
   modal.id = 'export-modal';
@@ -565,8 +568,8 @@ txBody?.addEventListener('click', (e)=>{
       <span id="stats-total" style="color:var(--subtle);font-weight:500;font-size:14px;"></span>
     </div>
     <div class="stats-chart-body" style="padding:16px 18px 18px;">
-      <div id="bars" style="display:flex;align-items:flex-end;gap:18px;height:220px;padding:8px 4px;"></div>
-      <div id="bars-labels" style="display:flex;gap:18px;justify-content:space-between;margin-top:10px;font-size:13px;color:var(--subtle);"></div>
+      <div id="bars" style="display:flex;align-items:flex-end;gap:22px;height:220px;padding:8px 4px;"></div>
+      <div id="bars-labels" style="display:flex;gap:22px;justify-content:space-between;margin-top:10px;font-size:13px;color:var(--subtle);"></div>
     </div>`;
   // итоги (право-низ)
   const totalsCard = document.createElement('article');
@@ -607,36 +610,48 @@ txBody?.addEventListener('click', (e)=>{
     barsEl.innerHTML = '';
     labelsEl.innerHTML = '';
 
+    const areaHeight = 200;          // полезная высота в px
+    const zeroPx     = 6;            // тонкая «черта» для нулевых
+    const minNonZero = 24;           // мин. высота для отличимости 1-2 от 0
+
     ORDER.forEach(([key, ru], i)=>{
       const v = vals[i];
-      const hPct = Math.round((v/max)*100);
+      const hPx = v === 0 ? zeroPx : Math.max(minNonZero, Math.round((v / max) * areaHeight));
 
       const wrap = document.createElement('div');
-      wrap.style.cssText = 'flex:1 1 0;display:flex;align-items:flex-end;justify-content:center;position:relative;';
+      wrap.style.cssText = 'flex:1 1 0;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;';
 
+      // сам столбец
       const bar = document.createElement('div');
       bar.style.cssText = `
         width: 100%;
         max-width: 64px;
-        height: ${hPct}%;
+        height: ${hPx}px;
         background: ${COLORS[key] || '#E8DBCF'};
         border: 1px solid var(--muted);
         border-radius: 0;
         box-shadow: inset 0 4px 10px rgba(0,0,0,.04);
         display:flex;align-items:flex-end;justify-content:center;`;
+
+      // чип со значением — ВСЕГДА виден
+      const chip = document.createElement('div');
+      chip.textContent = v;
+      chip.style.cssText = `
+        margin:${hPx >= 32 ? '8px' : '8px 0 0 0'};
+        padding:2px 8px;
+        font-size:12px;
+        background:#fff;border:1px solid var(--muted);border-radius:8px;`;
+      if (hPx >= 32) {
+        bar.appendChild(chip);   // внутрь, если столбец достаточно высокий
+      } else {
+        // под столбец, если он низкий
+        const spacer = document.createElement('div');
+        spacer.style.height = `${32 - hPx}px`;
+        wrap.appendChild(spacer);
+        wrap.appendChild(chip);
+      }
+
       wrap.appendChild(bar);
-
-      // бейдж с числом — ВСЕГДА виден
-      const tag = document.createElement('div');
-      tag.textContent = v;
-      tag.style.cssText = `
-        position:${hPct > 18 ? 'static' : 'absolute'};
-        bottom:${hPct > 18 ? 'auto' : `${hPct}%`};
-        transform:${hPct > 18 ? 'none' : 'translateY(6px)'};
-        margin:8px; padding:2px 8px; font-size:12px;
-        background:#fff; border:1px solid var(--muted); border-radius:8px;`;
-      if (hPct > 18) bar.appendChild(tag); else wrap.appendChild(tag);
-
       barsEl.appendChild(wrap);
 
       const lbl = document.createElement('div');
@@ -689,12 +704,6 @@ txBody?.addEventListener('click', (e)=>{
 /* ===================== ИНИЦИАЛИЗАЦИЯ ===================== */
 (async function initPage(){
   await initRules();
-  renderPager();            // первичная отрисовка
-  // попробуем сразу вытащить точный total, если сервер даёт
-  const totalHint = await fetchTotalFallback();
-  if (Number.isFinite(totalHint)){
-    totalPages = Math.max(1, Math.min(TX_MAX_PAGES, Math.ceil(totalHint / TX_PAGE_SIZE)));
-    renderPager();
-  }
+  renderPager();            // стартовый пэйджер
   startTransactionsPolling();
 })();
