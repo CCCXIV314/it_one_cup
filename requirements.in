@@ -13,3 +13,7 @@ python-json-logger
 graypy
 asyncpg
 aiogram>=3.0.0
+numpy
+joblib
+scikit-learn
+xgboost

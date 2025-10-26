@@ -22,3 +22,6 @@ coverage.xml
 .mypy_cache
 .dmypy.json
 dmypy.json
+system/
+temp_build/
+logs/
