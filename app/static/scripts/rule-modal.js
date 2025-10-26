@@ -99,7 +99,7 @@ function ruleItemHTML(rule){
 function renderRules(){
   rulesList.innerHTML = [...RULES].sort((a,b)=>Number(a.id)-Number(b.id)).map(ruleItemHTML).join('\n');
 
-  // ограничение высоты ровно на 10 элементов
+  // ограничиваем контейнер высотой ~10 элементов
   const items = rulesList.querySelectorAll('.rule-item');
   const visible = Math.min(10, items.length);
   if (items.length){
@@ -221,14 +221,14 @@ async function initRules(){
 
 /* ===================== ТРАНЗАКЦИИ + ДИН. ПАГИНАЦИЯ ===================== */
 const TX_PAGE_SIZE   = 10;
-const TX_MAX_PAGES   = 1000;           // новый лимит
+const TX_MAX_PAGES   = 1000;
 const TX_POLL_MS     = 3000;
 
 let txTimer = null;
 let txAbort = null;
 let txPage  = 1;
-let totalPages = 1;                    // динамическое кол-во страниц
-let prevTotalPages = 1;
+let totalPages = 1;
+let prevTotalPages = 0;
 
 const txBody = document.getElementById('tx-body');
 const tableCardEl = document.querySelector('.table-card');
@@ -266,10 +266,22 @@ function txRowHTML(raw){
   </tr>`;
 }
 
-/* API: отдаём страницу через skip/limit. Пытаемся вытащить total из тела/заголовка */
+/* попытка достать общий total отдельным запросом */
+async function fetchTotalFallback(){
+  try{
+    const r = await fetch(`${API_BASE}/transactions/count`);
+    if (!r.ok) return null;
+    const j = await r.json().catch(()=> ({}));
+    const n = Number(j.total ?? j.count ?? j.value ?? j);
+    return Number.isFinite(n) ? n : null;
+  }catch{ return null; }
+}
+
+/* API: страница + возможный total из разных мест */
 async function fetchTransactionsPage(page){
   if (txAbort) txAbort.abort();
   txAbort = new AbortController();
+
   const skip = (page - 1) * TX_PAGE_SIZE;
   const url  = `${API_BASE}/transactions/?skip=${skip}&limit=${TX_PAGE_SIZE}`;
   const res  = await fetch(url, { signal: txAbort.signal });
@@ -278,68 +290,62 @@ async function fetchTransactionsPage(page){
     throw new Error(`${res.status} ${res.statusText}: ${t || 'transactions fetch error'}`);
   }
 
-  // обрабатываем total из заголовков, если есть
   const hdrTotal = Number(res.headers.get('X-Total-Count') || res.headers.get('X-Total') || '');
   const data = await res.json();
 
-  // допускаем три формата: массив; {items:[], total}; {data:[], total}
   let items = Array.isArray(data) ? data
             : Array.isArray(data.items) ? data.items
             : Array.isArray(data.data) ? data.data
             : [];
   const bodyTotal = Number(data.total ?? data.count ?? '');
 
-  return { items, hdrTotal: Number.isFinite(hdrTotal) ? hdrTotal : null, bodyTotal: Number.isFinite(bodyTotal) ? bodyTotal : null, skip };
+  return { items, totalFromHeader: Number.isFinite(hdrTotal) ? hdrTotal : null, totalFromBody: Number.isFinite(bodyTotal) ? bodyTotal : null, skip };
 }
 
-/* сортировка по времени (на всякий случай) */
-function sortByTimestampDesc(list){
-  return [...list].sort((a,b)=>{
-    const aN = normalizeTx(a), bN = normalizeTx(b);
-    const ta = Date.parse(aN.timestamp||'')||0, tb = Date.parse(bN.timestamp||'')||0;
-    return tb - ta;
-  });
+/* если сервер не отдаёт total — аккуратно выясняем, есть ли следующая страница */
+async function probeHasNext(currentPage){
+  const next = currentPage + 1;
+  if (next > TX_MAX_PAGES) return false;
+  const skip = (next - 1) * TX_PAGE_SIZE;
+  const url  = `${API_BASE}/transactions/?skip=${skip}&limit=1`;
+  try{
+    const r = await fetch(url);
+    if (!r.ok) return false;
+    const j = await r.json();
+    const arr = Array.isArray(j) ? j
+             : Array.isArray(j.items) ? j.items
+             : Array.isArray(j.data) ? j.data : [];
+    return arr.length > 0;
+  }catch{ return false; }
 }
 
-/* Пересчёт totalPages после каждого фетча */
-function updateTotalPagesAfterFetch(page, len, totals, skip){
-  const size = TX_PAGE_SIZE;
-
-  if (Number.isFinite(totals)) {
-    // самый точный путь — из API
-    totalPages = Math.max(1, Math.min(TX_MAX_PAGES, Math.ceil(totals / size)));
-    return;
-  }
-
-  if (len < size) {
-    // это последняя страница, можем оценить общий объём
-    const approxTotal = skip + len; // всё до текущей страницы
-    totalPages = Math.max(1, Math.min(TX_MAX_PAGES, Math.ceil(approxTotal / size)));
-    return;
-  }
-
-  // len == size, значит потенциально есть следующая; расширяем «известное» число страниц
-  if (page >= totalPages && totalPages < TX_MAX_PAGES) {
-    totalPages = page + 1;
-  }
-}
-
-/* рендер одной страницы */
+/* рендер одной страницы + пересчёт страниц */
 async function renderTransactionsPage(page){
   if (!txBody) return;
   try{
-    const { items, hdrTotal, bodyTotal, skip } = await fetchTransactionsPage(page);
-    const rows = sortByTimestampDesc(items);
+    const { items, totalFromHeader, totalFromBody, skip } = await fetchTransactionsPage(page);
+    const rows = items.map(normalizeTx).sort((a,b)=> (Date.parse(b.timestamp||'')||0)-(Date.parse(a.timestamp||'')||0));
     txBody.innerHTML = rows.length
       ? rows.map(txRowHTML).join('')
       : `<tr><td colspan="7" style="text-align:center; color: var(--subtle);">Нет данных</td></tr>`;
 
-    // перерасчёт страниц и перерисовка пэйджера при изменении
-    const before = totalPages;
-    updateTotalPagesAfterFetch(page, rows.length, (hdrTotal ?? bodyTotal), skip);
-    if (totalPages !== before) renderPager();   // перерисовываем только при изменении
-    highlightPager();
+    // пересчёт totalPages
+    let totalCount = totalFromHeader ?? totalFromBody ?? null;
+    if (totalCount == null){
+      // если страница полная — точно есть хотя бы следующая
+      if (rows.length === TX_PAGE_SIZE){
+        const hasNext = await probeHasNext(page);
+        if (hasNext) totalPages = Math.min(TX_MAX_PAGES, page + 1);
+        else totalPages = Math.max(1, Math.min(TX_MAX_PAGES, Math.ceil((skip + rows.length) / TX_PAGE_SIZE)));
+      } else {
+        totalPages = Math.max(1, Math.min(TX_MAX_PAGES, Math.ceil((skip + rows.length) / TX_PAGE_SIZE)));
+      }
+    } else {
+      totalPages = Math.max(1, Math.min(TX_MAX_PAGES, Math.ceil(totalCount / TX_PAGE_SIZE)));
+    }
 
+    if (totalPages !== prevTotalPages){ renderPager(); prevTotalPages = totalPages; }
+    highlightPager();
   }catch(e){
     console.error('Transactions update failed:', e);
     txBody.innerHTML = `<tr><td colspan="7" style="text-align:center; color: var(--subtle);">Ошибка загрузки</td></tr>`;
@@ -367,7 +373,7 @@ function ensurePagerRoot(){
     const wrap = tableCardEl.querySelector('.table-wrap');
     (wrap?.parentNode || tableCardEl).appendChild(pagerRoot);
 
-    // делегирование кликов по кнопкам
+    // делегирование кликов
     pagerRoot.addEventListener('click', (e)=>{
       const btn = e.target.closest('button');
       if (!btn) return;
@@ -379,7 +385,7 @@ function ensurePagerRoot(){
       if (act === 'page')  return gotoPage(Number(btn.dataset.pageIndex||1));
     });
 
-    // стрелки на клавиатуре
+    // стрелки клавиатуры
     document.addEventListener('keydown', (e)=>{
       if (e.key === 'ArrowLeft')  gotoPage(txPage-1);
       if (e.key === 'ArrowRight') gotoPage(txPage+1);
@@ -395,14 +401,15 @@ function makeBtn(label, action, isArrow=false){
   b.dataset.pageAction = action;
   b.className = 'tx-pg' + (isArrow ? ' tx-pg--arrow' : '');
   Object.assign(b.style, {
-    minWidth: isArrow ? '32px' : '36px',
-    height: '32px',
-    padding: '0 8px',
+    minWidth: isArrow ? '28px' : '30px',
+    height: '28px',
+    padding: '0 6px',
     border: '1px solid var(--muted)',
     borderRadius: '8px',
     background: 'var(--btn)',
     cursor: 'pointer',
-    font: 'inherit'
+    font: 'inherit',
+    fontWeight: '400'      // не жирные
   });
   b.addEventListener('mouseenter', ()=> b.style.background = 'var(--btn-hover)');
   b.addEventListener('mouseleave', ()=> b.style.background = (b.dataset.active==='1' ? 'var(--btn-hover)' : 'var(--btn)'));
@@ -411,19 +418,11 @@ function makeBtn(label, action, isArrow=false){
 
 function renderPager(){
   const root = ensurePagerRoot(); if (!root) return;
-
-  // не перерисовываем без необходимости
-  if (prevTotalPages === totalPages && root.dataset.rendered === '1'){
-    highlightPager(); return;
-  }
-  prevTotalPages = totalPages;
-
   root.innerHTML = '';
   root.append(makeBtn('«','first',true), makeBtn('‹','prev',true));
 
-  // создаём кнопки 1..totalPages (но не больше TX_MAX_PAGES)
-  const frag = document.createDocumentFragment();
   const pages = Math.min(totalPages, TX_MAX_PAGES);
+  const frag = document.createDocumentFragment();
   for (let i=1; i<=pages; i++){
     const b = makeBtn(String(i), 'page', false);
     b.dataset.pageIndex = String(i);
@@ -432,7 +431,6 @@ function renderPager(){
   root.appendChild(frag);
 
   root.append(makeBtn('›','next',true), makeBtn('»','last',true));
-  root.dataset.rendered = '1';
   highlightPager();
 }
 
@@ -614,7 +612,7 @@ txBody?.addEventListener('click', (e)=>{
       const hPct = Math.round((v/max)*100);
 
       const wrap = document.createElement('div');
-      wrap.style.cssText = 'flex:1 1 0;display:flex;align-items:flex-end;justify-content:center;';
+      wrap.style.cssText = 'flex:1 1 0;display:flex;align-items:flex-end;justify-content:center;position:relative;';
 
       const bar = document.createElement('div');
       bar.style.cssText = `
@@ -626,13 +624,19 @@ txBody?.addEventListener('click', (e)=>{
         border-radius: 0;
         box-shadow: inset 0 4px 10px rgba(0,0,0,.04);
         display:flex;align-items:flex-end;justify-content:center;`;
-      if (hPct > 15 && v > 0){
-        const tag = document.createElement('div');
-        tag.textContent = v;
-        tag.style.cssText = 'margin:8px;padding:2px 8px;font-size:12px;background:#fff;border:1px solid var(--muted);border-radius:8px;';
-        bar.appendChild(tag);
-      }
       wrap.appendChild(bar);
+
+      // бейдж с числом — ВСЕГДА виден
+      const tag = document.createElement('div');
+      tag.textContent = v;
+      tag.style.cssText = `
+        position:${hPct > 18 ? 'static' : 'absolute'};
+        bottom:${hPct > 18 ? 'auto' : `${hPct}%`};
+        transform:${hPct > 18 ? 'none' : 'translateY(6px)'};
+        margin:8px; padding:2px 8px; font-size:12px;
+        background:#fff; border:1px solid var(--muted); border-radius:8px;`;
+      if (hPct > 18) bar.appendChild(tag); else wrap.appendChild(tag);
+
       barsEl.appendChild(wrap);
 
       const lbl = document.createElement('div');
@@ -685,6 +689,12 @@ txBody?.addEventListener('click', (e)=>{
 /* ===================== ИНИЦИАЛИЗАЦИЯ ===================== */
 (async function initPage(){
   await initRules();
-  renderPager();            // сначала 1 страница
+  renderPager();            // первичная отрисовка
+  // попробуем сразу вытащить точный total, если сервер даёт
+  const totalHint = await fetchTotalFallback();
+  if (Number.isFinite(totalHint)){
+    totalPages = Math.max(1, Math.min(TX_MAX_PAGES, Math.ceil(totalHint / TX_PAGE_SIZE)));
+    renderPager();
+  }
   startTransactionsPolling();
 })();
