@@ -1172,3 +1172,35 @@ async function initRules(){
   ths.forEach((th, i)=>{ if (i >= 2) addFilterToTH(th, i); });
 
 })();
+
+/* === FIX: клики по строкам транзакций + тосты не блокируют клики === */
+(function restoreTxRowClicks(){
+  // делаем тост-слой «прозрачным» для кликов по таблице
+  const toastRoot = document.querySelector('.table-card .toast-root');
+  if (toastRoot) {
+    toastRoot.style.pointerEvents = 'none';
+    // сами тосты и их кнопки остаются кликабельными
+    toastRoot.querySelectorAll('.toast, .toast *').forEach(el => {
+      el.style.pointerEvents = 'auto';
+    });
+  }
+
+  // глобальное делегирование — работает при любых перерисовках tbody
+  document.addEventListener('click', (e)=>{
+    // не реагируем на клики внутри хэдера/фильтров
+    if (e.target.closest('thead') || e.target.closest('.flt-dd')) return;
+
+    // если клик по строке в обычном (нефильтрованном) tbody
+    let tr = e.target.closest('tr.tx-row');
+    const inMainTbody = tr && tr.closest('#tx-body');
+    const inFilteredTbody = tr && tr.closest('#tx-body-filtered');
+
+    if (!inMainTbody && !inFilteredTbody) return;
+
+    const txId = tr.dataset.txId || (tr.children[0]?.textContent || '').trim();
+    if (!txId) return;
+
+    // переход к деталям
+    window.location.href = `/api/v1/admin/transactions?tx_id=${encodeURIComponent(txId)}`;
+  });
+})();
