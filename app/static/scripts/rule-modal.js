@@ -672,130 +672,45 @@ async function initRules(){
 })();
 
 /* =================================================================
-   ===== ФИЛЬТРЫ (excel-style) для колонок 3..7 текущей страницы =====
-   — ничего в твоей логике не меняем: просто скрываем/показываем строки.
+   ПРОСТЫЕ EXCEL-ФИЛЬТРЫ ДЛЯ ТЕКУЩЕЙ СТРАНИЦЫ (НЕ МЕНЯЕТ НИЧЕГО КРОМЕ ФИЛЬТРОВ)
+   Колонки с фильтрами: 3..7 (индексы 2..6)
 ================================================================= */
-(function installExcelLikeFilters(){
+(function installPageFiltersOnly(){
   const thead = document.querySelector('.table-card thead');
   const tbody = document.getElementById('tx-body');
   if (!thead || !tbody) return;
-  if (thead.dataset.filtersInstalled === '1') return;
-  thead.dataset.filtersInstalled = '1';
 
-  // активные фильтры: индекс колонки -> Set выбранных значений (null = все)
+  // не ставим дважды
+  if (thead.dataset.simpleFiltersInstalled === '1') return;
+  thead.dataset.simpleFiltersInstalled = '1';
+
+  // активные фильтры: { [colIdx]: Set<string>|null }
   const filters = { 2:null, 3:null, 4:null, 5:null, 6:null };
 
-  // кнопка в ячейку заголовка
-  function addButton(th, colIdx){
-    const wrap = document.createElement('div');
-    wrap.style.cssText = 'display:flex;align-items:center;justify-content:center;gap:6px;';
-    const title = document.createElement('span');
-    title.textContent = th.textContent.trim();
-    th.textContent = '';
-    wrap.appendChild(title);
-
-    const btn = document.createElement('button');
-    btn.type='button';
-    btn.textContent='▾';
-    btn.title='Фильтр';
-    btn.style.cssText='border:1px solid var(--muted);background:var(--btn);border-radius:6px;padding:0 6px;height:22px;cursor:pointer;font-size:12px;';
-    wrap.appendChild(btn);
-
-    const dd = document.createElement('div');
-    dd.className='flt-dd';
-    dd.style.cssText = `
-      position:absolute; top:100%; left:50%; transform:translateX(-50%);
-      z-index:1000; background:#fff; border:1px solid var(--muted); border-radius:10px;
-      box-shadow:0 10px 30px rgba(0,0,0,.1); padding:10px; min-width:220px; display:none;
-      max-height:260px; overflow:auto;`;
-    th.style.position='relative';
-    th.appendChild(dd);
-
-    btn.addEventListener('click', (e)=>{
-      e.stopPropagation();
-      closeAll();
-      buildDropdown(dd, colIdx);
-      dd.style.display='block';
-    });
-    document.addEventListener('click', ()=> dd.style.display='none', {capture:true});
-
-    th.appendChild(wrap);
-  }
-
+  // закрыть все открытые выпадашки
   function closeAll(){ document.querySelectorAll('.flt-dd').forEach(d=> d.style.display='none'); }
 
-  function collectValues(colIdx){
-    const set = new Set();
-    let hasEmpty=false;
+  // собрать уникальные значения по колонке ТОЛЬКО на текущей странице
+  function collectValuesOnPage(colIdx){
+    const set = new Set(); let hasEmpty = false;
     tbody.querySelectorAll('tr').forEach(tr=>{
       const td = tr.children[colIdx];
       if (!td) return;
-      let val = (td.textContent || '').trim();
-      if (val === '') hasEmpty = true;
-      else set.add(val);
+      const v = (td.textContent || '').trim();
+      if (v === '') hasEmpty = true; else set.add(v);
     });
     const arr = [...set].sort((a,b)=> String(a).localeCompare(String(b),'ru'));
     if (hasEmpty) arr.unshift('(Пустые)');
     return arr;
   }
 
-  function buildDropdown(dd, colIdx){
-    const allValues = collectValues(colIdx);
-    const chosenSet = filters[colIdx]; // null === все
-    dd.innerHTML='';
-
-    const allRow = document.createElement('label');
-    allRow.style.cssText='display:flex;align-items:center;gap:8px;margin-bottom:8px;font-weight:600;';
-    const allCb = document.createElement('input'); allCb.type='checkbox';
-    allCb.checked = (chosenSet === null);
-    allRow.append(allCb, document.createTextNode('(Выделить все)'));
-    dd.appendChild(allRow);
-
-    const list = document.createElement('div');
-    list.style.cssText='display:flex;flex-direction:column;gap:6px;margin-bottom:10px;';
-    dd.appendChild(list);
-
-    const cbs = [];
-    allValues.forEach(v=>{
-      const row=document.createElement('label');
-      row.style.cssText='display:flex;align-items:center;gap:8px;';
-      const cb=document.createElement('input'); cb.type='checkbox'; cb.dataset.val=v;
-      cb.checked = (chosenSet === null) ? true : chosenSet.has(v);
-      row.append(cb, document.createTextNode(v));
-      list.appendChild(row);
-      cbs.push(cb);
-    });
-
-    allCb.addEventListener('change', ()=>{ cbs.forEach(cb => cb.checked = allCb.checked); });
-
-    const actions=document.createElement('div');
-    actions.style.cssText='display:flex;justify-content:flex-end;gap:8px;';
-    const reset=document.createElement('button'); reset.type='button'; reset.textContent='Сбросить'; reset.className='btn';
-    const apply=document.createElement('button'); apply.type='button'; apply.textContent='Применить'; apply.className='btn btn-primary';
-    actions.append(reset, apply);
-    dd.appendChild(actions);
-
-    reset.addEventListener('click', ()=>{
-      filters[colIdx] = null;
-      dd.style.display='none';
-      applyFilters();
-    });
-    apply.addEventListener('click', ()=>{
-      const picked = new Set(cbs.filter(cb=>cb.checked).map(cb=>cb.dataset.val));
-      if (picked.size === allValues.length) filters[colIdx] = null;
-      else filters[colIdx] = picked;
-      dd.style.display='none';
-      applyFilters();
-    });
-  }
-
-  function applyFilters(){
-    const rows = tbody.querySelectorAll('tr');
-    rows.forEach(tr=>{
+  // применить активные фильтры к видимым строкам текущей страницы
+  function applyFiltersOnPage(){
+    tbody.querySelectorAll('tr').forEach(tr=>{
       let ok = true;
       for (const idx of [2,3,4,5,6]){
         const set = filters[idx];
-        if (set === null) continue;
+        if (set === null) continue; // фильтра по этой колонке нет
         const td = tr.children[idx];
         const raw = (td?.textContent || '').trim();
         const val = raw === '' ? '(Пустые)' : raw;
@@ -805,326 +720,102 @@ async function initRules(){
     });
   }
 
-  // вешаем кнопки на колонки 3..7 (индексы 2..6)
-  const ths = thead.querySelectorAll('th');
-  ths.forEach((th, i)=>{ if (i>=2) addButton(th, i); });
-
-  // когда таблица перерисована пагинатором — пере-применяем активные фильтры
-  document.addEventListener('tx:page-rendered', applyFilters);
-
-  // плюс наблюдаем за прямыми изменениями tbody (на всякий)
-  const mo = new MutationObserver(()=> applyFilters());
-  mo.observe(tbody, { childList:true });
-})();
-
-
-/* =================================================================
-   EXCEL-ФИЛЬТРЫ ДЛЯ ВСЕЙ ТАБЛИЦЫ (НЕ ТРОГАЕТ ПРАВИЛА)
-   Работает с window.TxPager, если он есть. Иначе включает свою локальную пагинацию.
-================================================================= */
-(function excelFiltersForWholeTable(){
-  const API_BASE = window.API_BASE || '/api/v1';
-  const PAGE_SIZE = (window.TxPager && window.TxPager.getPageSize) ? window.TxPager.getPageSize() : 10;
-
-  const thead = document.querySelector('.table-card thead');
-  const tbody = document.getElementById('tx-body');
-  if (!thead || !tbody) return;
-  if (thead.dataset.excelFiltersInstalled === '1') return;
-  thead.dataset.excelFiltersInstalled = '1';
-
-  // ------- helpers -------
-  const fmtAmount = (v)=> (v==null || v==='') ? '' : (Number(v).toFixed(2));
-  const safe = (v)=> v==null ? '' : String(v);
-
-  function normalizeTx(raw){
-    const t = raw?.transaction ? raw.transaction : raw;
-    const p = t?.payload || {};
-    const r = t?.result || {};
-    return {
-      transaction_id: t?.tx_id ?? t?.transaction_id ?? p.transaction_id ?? p.id ?? '',
-      timestamp:      p.timestamp ?? t?.created_at ?? t?.timestamp ?? p.time ?? '',
-      sender_account: p.sender_account ?? p.from_account ?? p.source_account ?? '',
-      receiver_account: p.receiver_account ?? p.to_account ?? p.destination_account ?? '',
-      amount:         p.amount ?? t?.amount ?? '',
-      transaction_type: p.transaction_type ?? p.type ?? t?.type ?? '',
-      status:         t?.status ?? raw?.status ?? (typeof r.alert !== 'undefined' ? (r.alert ? 'alert' : 'done') : ''),
-    };
-  }
-  function rowHTML(tx){
-    return `<tr class="tx-row" data-tx-id="${safe(tx.transaction_id)}">
-      <td>${safe(tx.transaction_id)}</td>
-      <td>${safe(tx.timestamp)}</td>
-      <td>${safe(tx.sender_account)}</td>
-      <td>${safe(tx.receiver_account)}</td>
-      <td>${fmtAmount(tx.amount)}</td>
-      <td>${safe(tx.transaction_type)}</td>
-      <td>${safe(tx.status)}</td>
-    </tr>`;
-  }
-  // значение поля по индексу колонки (0-based) для фильтрации
-  function valueForCol(tx, idx){
-    switch(idx){
-      case 2: return safe(tx.sender_account);
-      case 3: return safe(tx.receiver_account);
-      case 4: return fmtAmount(tx.amount);
-      case 5: return safe(tx.transaction_type);
-      case 6: return safe(tx.status);
-      default: return '';
-    }
-  }
-
-  // ------- загрузка всех данных (1 раз кэшируем) -------
-  let allDataCache = null;
-  let loadingAll = null;
-
-  async function fetchStatsTotal(){
-    try{
-      const r = await fetch(`${API_BASE}/transactions/stats`);
-      if (!r.ok) return 0;
-      const s = await r.json();
-      return Number(s?.total || 0);
-    }catch{ return 0; }
-  }
-  async function fetchPage(skip, limit){
-    const variants = [
-      `${API_BASE}/transactions/?skip=${skip}&limit=${limit}`,
-      `${API_BASE}/transactions/?offset=${skip}&limit=${limit}`,
-      `${API_BASE}/transactions/?page=${Math.floor(skip/limit)+1}&limit=${limit}`
-    ];
-    for (const url of variants){
-      try{
-        const r = await fetch(url);
-        if (!r.ok) continue;
-        const data = await r.json();
-        const items = Array.isArray(data) ? data
-                    : Array.isArray(data.items) ? data.items
-                    : Array.isArray(data.data) ? data.data
-                    : [];
-        return items.map(normalizeTx);
-      }catch(_){}
-    }
-    return [];
-  }
-  async function loadAll(){
-    if (allDataCache) return allDataCache;
-    if (loadingAll) return loadingAll;
-
-    // если пэйджер уже умеет префетчить — используем его
-    if (window.TxPager && window.TxPager.prefetchAll){
-      loadingAll = window.TxPager.prefetchAll().then(arr => {
-        allDataCache = Array.isArray(arr) ? arr.slice() : [];
-        return allDataCache;
-      });
-      return loadingAll;
-    }
-
-    // иначе сами тянем все страницы
-    loadingAll = (async ()=>{
-      const total = await fetchStatsTotal();
-      if (!total){ allDataCache = []; return allDataCache; }
-      const pages = Math.ceil(total / PAGE_SIZE);
-      const acc = [];
-      for (let p=0; p<pages; p++){
-        const part = await fetchPage(p*PAGE_SIZE, PAGE_SIZE);
-        acc.push(...part);
-      }
-      allDataCache = acc;
-      return allDataCache;
-    })();
-    return loadingAll;
-  }
-
-  // ------- применение фильтров -------
-  const activeFilters = { 2:null, 3:null, 4:null, 5:null, 6:null }; // Set значений или null
-
-  function anyFilterOn(){
-    return [2,3,4,5,6].some(i => activeFilters[i] !== null);
-  }
-
-  function applyToTable(filtered){
-    // если есть наш пэйджер — используем его штатно
-    if (window.TxPager && window.TxPager.setExternalData){
-      window.TxPager.setExternalData(filtered);
-      return;
-    }
-
-    // fallback: простая локальная пагинация (не ломая макет)
-    const pagerRoot = ensureFallbackPager();
-    let page = 1;
-    const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
-    function render(){
-      const start = (page-1)*PAGE_SIZE;
-      const rows = filtered.slice(start, start+PAGE_SIZE);
-      tbody.innerHTML = rows.length
-        ? rows.map(rowHTML).join('')
-        : `<tr><td colspan="7" style="text-align:center;color:var(--subtle);">Нет данных</td></tr>`;
-      renderPager();
-    }
-    function goto(p){ page = Math.min(Math.max(1,p), totalPages); render(); }
-    function btn(label, act){
-      const b = document.createElement('button');
-      b.textContent = label; b.type='button';
-      b.style.cssText='min-width:28px;height:28px;border:1px solid var(--muted);border-radius:8px;background:var(--btn);cursor:pointer;';
-      b.onclick = act; return b;
-    }
-    function renderPager(){
-      if (!pagerRoot) return;
-      pagerRoot.innerHTML = '';
-      pagerRoot.append(btn('«', ()=>goto(1)), btn('‹', ()=>goto(page-1)));
-      for(let i=1;i<=totalPages;i++){
-        const b = btn(String(i), ()=>goto(i));
-        if (i===page){ b.style.background='var(--btn-hover)'; b.style.fontWeight='600'; }
-        pagerRoot.append(b);
-      }
-      pagerRoot.append(btn('›', ()=>goto(page+1)), btn('»', ()=>goto(totalPages)));
-    }
-    function ensureFallbackPager(){
-      // ищем уже существующий пэйджер под таблицей
-      let pr = document.querySelector('.table-card .tx-pager');
-      if (!pr){
-        const card = document.querySelector('.table-card');
-        pr = document.createElement('div');
-        pr.className = 'tx-pager';
-        Object.assign(pr.style,{display:'flex',gap:'6px',justifyContent:'center',padding:'10px 14px',borderTop:'1px solid var(--muted)'});
-        (card || tbody.parentElement).appendChild(pr);
-      }
-      return pr;
-    }
-    render();
-  }
-
-  async function applyFilters(){
-    if (!anyFilterOn()){
-      // сброс — вернуть серверную пагинацию, если есть
-      if (window.TxPager && window.TxPager.clearExternalData){
-        window.TxPager.clearExternalData();
-      } else {
-        // без пэйджера перерисуем текущую страницу как есть (ничего не делаем)
-      }
-      return;
-    }
-    const all = await loadAll();
-    const filtered = all.filter(tx=>{
-      for (const idx of [2,3,4,5,6]){
-        const set = activeFilters[idx];
-        if (!set) continue;
-        const raw = valueForCol(tx, idx);
-        const val = raw === '' ? '(Пустые)' : raw;
-        if (!set.has(val)) return false;
-      }
-      return true;
-    });
-    applyToTable(filtered);
-  }
-
-  // ------- UI выпадашек на заголовках -------
+  // построить выпадашку к конкретной ячейке заголовка
   function buildDropdown(th, colIdx){
+    // контейнер выпадашки
     const dd = document.createElement('div');
     dd.className = 'flt-dd';
     dd.style.cssText = `
       position:absolute; top:100%; left:50%; transform:translateX(-50%);
       z-index:1000; background:#fff; border:1px solid var(--muted); border-radius:10px;
-      box-shadow:0 10px 30px rgba(0,0,0,.1); padding:10px; min-width:260px; display:none;
+      box-shadow:0 10px 30px rgba(0,0,0,.1); padding:10px; min-width:240px; display:none;
       max-height:300px; overflow:auto;`;
-    th.style.position='relative';
+    th.style.position = 'relative';
     th.appendChild(dd);
 
-    let builtOnce = false;
-
-    async function open(){
+    function open(){
       closeAll();
-      dd.style.display='block';
-
-      if (builtOnce) return;
-      builtOnce = true;
-
-      const placeholder = document.createElement('div');
-      placeholder.textContent = 'Сканирую таблицу…';
-      placeholder.style.cssText='color:var(--subtle);padding:6px 4px;';
-      dd.appendChild(placeholder);
-
-      const all = await loadAll();
-      const set = new Set(); let empty=false;
-      for (const tx of all){
-        const v = valueForCol(tx, colIdx);
-        if (!v) empty = true; else set.add(v);
-      }
-      const values = [...set].sort((a,b)=> String(a).localeCompare(String(b),'ru'));
-      if (empty) values.unshift('(Пустые)');
-
+      const values = collectValuesOnPage(colIdx);
+      const chosen = filters[colIdx]; // null = все
       dd.innerHTML = '';
 
-      const topRow = document.createElement('label');
-      topRow.style.cssText='display:flex;align-items:center;gap:8px;margin-bottom:8px;font-weight:600;';
+      // (Выделить все)
+      const allRow = document.createElement('label');
+      allRow.style.cssText = 'display:flex;align-items:center;gap:8px;margin-bottom:8px;font-weight:600;';
       const allCb = document.createElement('input'); allCb.type='checkbox';
-      // если фильтр не активен — по умолчанию все
-      allCb.checked = activeFilters[colIdx] === null;
-      topRow.append(allCb, document.createTextNode('(Выделить все)'));
-      dd.appendChild(topRow);
+      allCb.checked = (chosen === null);
+      allRow.append(allCb, document.createTextNode('(Выделить все)'));
+      dd.appendChild(allRow);
 
+      // список значений
       const list = document.createElement('div');
-      list.style.cssText='display:flex;flex-direction:column;gap:6px;margin-bottom:10px;';
+      list.style.cssText = 'display:flex;flex-direction:column;gap:6px;margin-bottom:10px;';
       dd.appendChild(list);
 
       const cbs = [];
-      const chosen = activeFilters[colIdx];
       values.forEach(v=>{
-        const lab=document.createElement('label');
-        lab.style.cssText='display:flex;align-items:center;gap:8px;';
-        const cb=document.createElement('input'); cb.type='checkbox'; cb.dataset.val=v;
-        cb.checked = chosen ? chosen.has(v) : true;
-        lab.append(cb, document.createTextNode(v));
-        list.appendChild(lab);
+        const row = document.createElement('label');
+        row.style.cssText = 'display:flex;align-items:center;gap:8px;';
+        const cb = document.createElement('input'); cb.type='checkbox'; cb.dataset.val = v;
+        cb.checked = (chosen === null) ? true : chosen.has(v);
+        row.append(cb, document.createTextNode(v));
+        list.appendChild(row);
         cbs.push(cb);
       });
 
-      allCb.addEventListener('change', ()=> cbs.forEach(cb=> cb.checked = allCb.checked));
+      allCb.addEventListener('change', ()=> cbs.forEach(cb => cb.checked = allCb.checked));
 
-      const actions=document.createElement('div');
-      actions.style.cssText='display:flex;justify-content:flex-end;gap:8px;';
-      const reset=document.createElement('button'); reset.type='button'; reset.textContent='Сбросить'; reset.className='btn';
-      const apply=document.createElement('button'); apply.type='button'; apply.textContent='Применить'; apply.className='btn btn-primary';
+      // действия
+      const actions = document.createElement('div');
+      actions.style.cssText = 'display:flex;justify-content:flex-end;gap:8px;';
+      const reset = document.createElement('button'); reset.type='button'; reset.textContent='Сбросить'; reset.className='btn';
+      const apply = document.createElement('button'); apply.type='button'; apply.textContent='Применить'; apply.className='btn btn-primary';
       actions.append(reset, apply);
       dd.appendChild(actions);
 
-      reset.onclick = ()=>{ activeFilters[colIdx] = null; dd.style.display='none'; applyFilters(); };
+      reset.onclick = ()=>{ filters[colIdx] = null; dd.style.display='none'; applyFiltersOnPage(); };
       apply.onclick = ()=>{
         const picked = new Set(cbs.filter(cb=>cb.checked).map(cb=>cb.dataset.val));
-        if (picked.size === values.length) activeFilters[colIdx] = null;
-        else activeFilters[colIdx] = picked;
+        // если выбрано всё — снимаем фильтр
+        filters[colIdx] = (picked.size === values.length) ? null : picked;
         dd.style.display='none';
-        applyFilters();
+        applyFiltersOnPage();
       };
+
+      dd.style.display = 'block';
     }
 
+    // кнопка "фильтр" рядом с заголовком
     const btn = document.createElement('button');
-    btn.type='button'; btn.textContent='▾'; btn.title='Фильтр';
-    btn.style.cssText='border:1px solid var(--muted);background:var(--btn);border-radius:6px;padding:0 6px;height:22px;cursor:pointer;font-size:12px;margin-left:6px;';
+    btn.type='button';
+    btn.textContent='▾';
+    btn.title='Фильтр';
+    btn.style.cssText = 'border:1px solid var(--muted);background:var(--btn);border-radius:6px;padding:0 6px;height:22px;cursor:pointer;font-size:12px;margin-left:6px;';
     btn.addEventListener('click', (e)=>{ e.stopPropagation(); open(); });
 
-    th.appendChild(btn);
-    document.addEventListener('click', ()=> dd.style.display='none', {capture:true});
+    // аккуратно сохраняем текст заголовка
+    const labelText = th.textContent.trim();
+    th.textContent = '';                           // очищаем, но вернём текст
+    const labelSpan = document.createElement('span');
+    labelSpan.textContent = labelText;            // вернули название в таблицу
+    const wrap = document.createElement('div');
+    wrap.style.cssText = 'display:flex;align-items:center;justify-content:center;gap:6px;';
+    wrap.append(labelSpan, btn);
+    th.appendChild(wrap);
+
+    // закрытие по клику снаружи
+    document.addEventListener('click', ()=> dd.style.display='none', { capture:true });
   }
 
-  function closeAll(){ document.querySelectorAll('.flt-dd').forEach(d=> d.style.display='none'); }
-
-  // добавляем кнопки фильтра на все колонки, кроме первых двух
+  // ставим фильтры на колонки 3..7 (индексы 2..6)
   const ths = thead.querySelectorAll('th');
-  ths.forEach((th, i)=>{
-    if (i < 2) return;
-    // оборачиваем заголовок, чтобы кнопка не ломала текст
-    const label = th.firstChild ? th.firstChild.textContent.trim() : th.textContent.trim();
-    th.textContent = label;
-    buildDropdown(th, i);
-  });
+  ths.forEach((th, i)=>{ if (i >= 2) buildDropdown(th, i); });
 
-  // если кликают по строке — оставляем твоё поведение
-  tbody.addEventListener('click', (e)=>{
-    const tr = e.target.closest('tr.tx-row');
-    if (!tr) return;
-    const txId = tr.dataset.txId;
-    if (txId) window.location.href = `/api/v1/admin/transactions?tx_id=${encodeURIComponent(txId)}`;
-  });
+  // пере-применяем после каждой перерисовки страницы пэйджером
+  document.addEventListener('tx:page-rendered', applyFiltersOnPage);
+
+  // на всякий: если tbody меняется напрямую — тоже применяем
+  const mo = new MutationObserver(()=> applyFiltersOnPage());
+  mo.observe(tbody, { childList:true });
 
 })();
-
